@@ -14,6 +14,11 @@ public static class ApplicationChangelog
 {
     public static IReadOnlyList<ChangelogEntry> Entries { get; } =
     [
+        new("1.1.16", "2026-12-05",
+        [
+            "修复部分有效 Cookie 在知道账号验证时被提示「暂时无法验证」的问题",
+            "验证接口无法确认时，自动通过百度知道官网复核登录状态；网络异常不会误判为账号掉线",
+        ]),
         new("1.1.15", "2026-10-23",
         [
             "修复导入几千条链接建批次、或监控反馈同步分享较多的账号时，软件突然关闭（闪退）的问题",

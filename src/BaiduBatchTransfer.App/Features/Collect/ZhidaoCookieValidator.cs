@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http;
+using System.IO;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BaiduBatchTransfer.App.Features.Collect;
 
@@ -15,6 +18,11 @@ public interface IZhidaoCookieValidator
 /// <summary>只读查询知道账号信息；不启动采集，不上传文件，不输出 Cookie 或服务端原文。</summary>
 public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
 {
+    private const int MaxHomepageBytes = 512 * 1024;
+    private static readonly Regex UserContextPattern = new(
+        """F\.context\(\s*(['"])user\1\s*,\s*""",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     // 与 Python lxds.zhidao_bulk 的账号信息查询使用同一接口和直连约定。
     private static readonly HttpClient SharedClient = new(new HttpClientHandler
     {
@@ -38,6 +46,17 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
         if (cookie.Contains('\r') || cookie.Contains('\n'))
             return new(false, "Cookie 含有换行，请重新粘贴完整的 Cookie 请求头内容。");
 
+        var result = await ValidateBulkAccountAsync(cookie, cancellationToken).ConfigureAwait(false);
+        if (result.IsValid || result.DefinitelyExpired)
+            return result;
+
+        // 业务接口的数据错误不代表掉线；只用知道官网自身的登录证据复核。
+        return await ValidateHomepageAsync(cookie, result, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ZhidaoCookieValidationResult> ValidateBulkAccountAsync(
+        string cookie, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             "https://zhidao.baidu.com/qa/api/bulkqa/userinfo");
         request.Headers.Add("Cookie", cookie.Trim());
@@ -90,6 +109,86 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
             return Unconfirmed();
         }
     }
+
+    private async Task<ZhidaoCookieValidationResult> ValidateHomepageAsync(
+        string cookie, ZhidaoCookieValidationResult unconfirmed, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://zhidao.baidu.com/");
+        request.Headers.Add("Cookie", cookie.Trim());
+        request.Headers.Add("Accept", "text/html");
+        request.Headers.Add("Accept-Language", "zh-CN,zh;q=0.9");
+        request.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        request.Headers.CacheControl = new() { NoCache = true };
+
+        try
+        {
+            // 首页通常超过主接口的64KiB缓冲上限；流式读取仍有独立大小和超时限制。
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxHomepageBytes)
+                return unconfirmed;
+
+            using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            using var body = new MemoryStream();
+            var buffer = new byte[8192];
+            int count;
+            while ((count = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
+            {
+                if (body.Length + count > MaxHomepageBytes)
+                    return unconfirmed;
+                body.Write(buffer, 0, count);
+            }
+
+            return ParseHomepage(Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length)) ?? unconfirmed;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return unconfirmed;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or RegexMatchTimeoutException)
+        {
+            return unconfirmed;
+        }
+    }
+
+    private static ZhidaoCookieValidationResult? ParseHomepage(string html)
+    {
+        var match = UserContextPattern.Match(html);
+        if (!match.Success)
+            return null;
+
+        // 让JSON解析器处理嵌套和转义字符，不用正则截取可能含括号的用户名。
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(html[(match.Index + match.Length)..]));
+        using var document = JsonDocument.ParseValue(ref reader);
+        var user = document.RootElement;
+        if (user.ValueKind != JsonValueKind.Object || !user.TryGetProperty("isLogin", out var login))
+            return null;
+
+        bool? loggedIn = login.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when login.TryGetInt32(out var value) && value is 0 or 1 => value == 1,
+            JsonValueKind.String when login.GetString() == "1" => true,
+            JsonValueKind.String when login.GetString() is "" or "0" => false,
+            _ => null,
+        };
+        var name = ReadString(user, "name");
+        var id = ReadString(user, "id");
+        if (loggedIn == true && (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(id)))
+            return new(true, "Cookie 验证通过，百度知道官网确认账号已登录（在线）。");
+        if (loggedIn == false && name == string.Empty && id == string.Empty)
+            return Expired();
+
+        return null;
+    }
+
+    private static string? ReadString(JsonElement user, string property) =>
+        user.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
 
     private static bool TryReadCode(JsonElement value, out int code)
     {
