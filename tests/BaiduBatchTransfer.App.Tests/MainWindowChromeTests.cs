@@ -14,22 +14,24 @@ public sealed class MainWindowChromeTests
         Assert.Contains("CaptionHeight=\"0\"", xaml);
         Assert.Contains("ResizeBorderThickness=\"6\"", xaml);
         Assert.Contains("x:Name=\"CustomTitleBar\"", xaml);
-        Assert.Contains("Height=\"36\"", ExtractNamedElement(xaml, "CustomTitleBar"));
+        Assert.Contains("Height=\"52\"", ExtractNamedElement(xaml, "CustomTitleBar"));
         Assert.Contains("MouseLeftButtonDown=\"OnTitleBarMouseLeftButtonDown\"", xaml);
         Assert.Contains("x:Name=\"ProductHeader\"", xaml);
-        Assert.Contains("Height=\"64\"", ExtractNamedElement(xaml, "ProductHeader"));
+        Assert.Contains("Height=\"74\"", ExtractNamedElement(xaml, "ProductHeader"));
     }
 
     [Fact]
-    public void ShellKeepsExactThreeColumnBodyAndRemovesTheOldGlobalFooter()
+    public void ShellUsesAnOverlayForAccountsAndLeavesTheFullHeightToNavigation()
     {
         var xaml = ReadAppFile("MainWindow.xaml");
         var body = ExtractGridColumnDefinitions(xaml, "ShellBody");
 
-        Assert.Contains("<ColumnDefinition Width=\"200\" />", body);
+        Assert.Contains("<ColumnDefinition Width=\"Auto\" />", body);
         Assert.Contains("<ColumnDefinition Width=\"*\" />", body);
-        Assert.Contains("<ColumnDefinition Width=\"Auto\" MinWidth=\"64\" />", body);
-        Assert.DoesNotContain("<ColumnDefinition Width=\"180\" />", body);
+        Assert.DoesNotContain("MinWidth=\"64\"", body);
+        Assert.Contains("Grid.RowSpan=\"2\"", ExtractNamedElement(xaml, "FeatureRail"));
+        Assert.Contains("IsChecked=\"False\"", ExtractNamedElement(xaml, "AccountRailToggle"));
+        Assert.Contains("ElementName=AccountRailToggle", ExtractNamedElement(xaml, "AccountRail"));
         Assert.DoesNotContain("<RowDefinition Height=\"36\" />", xaml);
         Assert.DoesNotContain("<Border Grid.Row=\"2\"", xaml);
     }

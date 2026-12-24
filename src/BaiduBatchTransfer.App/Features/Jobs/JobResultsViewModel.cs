@@ -93,6 +93,11 @@ public sealed class JobResultsViewModel : ObservableObject
     public long TerminalProblemCount { get => terminalProblemCount; private set => SetProperty(ref terminalProblemCount, value); }
     /// <summary>批次停止时取消、从未开始的转存数；它们也算在 <see cref="TerminalProblemCount"/> 里。</summary>
     public long CancelledCount { get => cancelledCount; private set => SetProperty(ref cancelledCount, value); }
+    // 分母按账号实际分配的操作总数计算，和运行日志一致，不能用当前页行数。
+    public long ProcessedCount => CompleteSuccessCount + TerminalProblemCount;
+    public int ProgressPercent => OperationCount <= 0 ? 0 :
+        (int)Math.Clamp(Math.Floor(100d * ProcessedCount / OperationCount), 0, 100);
+    public string ProgressText => $"已处理 {ProcessedCount:N0} / {OperationCount:N0}";
     public long ExportedRows { get => exportedRows; private set => SetProperty(ref exportedRows, value); }
     public IReadOnlyCollection<Guid> SelectedFailedOperationIds => selectedFailedOperationIds;
     public int SelectedFailedCount => selectedFailedOperationIds.Count;
@@ -222,6 +227,8 @@ public sealed class JobResultsViewModel : ObservableObject
         previousSave?.Cancel();
         IsSaving = false;
         var previousBatchJobId = batchJobId;
+        if (previousBatchJobId != requestedBatchJobId)
+            ApplySummary(new JobResultsSummary(0, 0, 0, 0));
         batchJobId = requestedBatchJobId;
         OnPropertyChanged(nameof(BatchJobId));
         Items.Clear();
@@ -650,6 +657,9 @@ public sealed class JobResultsViewModel : ObservableObject
         CompleteSuccessCount = summary.CompleteSuccessCount;
         TerminalProblemCount = summary.TerminalProblemCount;
         CancelledCount = Math.Min(summary.CancelledCount, summary.TerminalProblemCount);
+        OnPropertyChanged(nameof(ProcessedCount));
+        OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(ProgressText));
     }
 
     private async Task PublishProgressAsync(Guid requestedBatch, CancellationToken cancellationToken)
@@ -876,6 +886,7 @@ public sealed class JobResultsViewModel : ObservableObject
                 TransferStatusText = SafeStatus(item.TransferStatusText),
                 ShareStatusText = SafeStatus(item.ShareStatusText),
                 TransferDetailMessage = SafeDetail(item.TransferDetailMessage),
+                ShareDetailMessage = SafeDetail(item.ShareDetailMessage),
             });
         }
         if (replace && Items.Count > 0)

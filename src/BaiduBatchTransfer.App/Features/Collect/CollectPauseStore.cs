@@ -16,7 +16,11 @@ public sealed record CollectPausedTask(
     int Found,
     int Target,
     bool KeywordLineMode,
-    DateTimeOffset PausedAt);
+    DateTimeOffset PausedAt)
+{
+    public Guid StatisticsId { get; init; } = Guid.NewGuid();
+    public DateOnly StatisticsDay { get; init; } = Statistics.StatisticsJournal.Today;
+}
 
 /// <summary>保存暂停的任务，关闭软件后再打开仍能继续。</summary>
 public interface ICollectPauseStore

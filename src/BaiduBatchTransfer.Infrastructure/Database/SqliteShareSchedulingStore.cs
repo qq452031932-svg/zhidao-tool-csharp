@@ -209,10 +209,12 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
                 AND operation.ProfileId=transfer.ProfileId
                 AND operation.InstallationId=transfer.InstallationId
                 AND operation.SessionId=transfer.SessionId
-                THEN 1 ELSE 0 END
+                THEN 1 ELSE 0 END,
+                json_extract(receipt.ConfirmationSummaryJson,'$.Promotions'),transfer.TargetPath,transfer.CreateFolderName
             FROM ShareOperations operation
             JOIN BatchJobs batch ON batch.Id=operation.BatchJobId
             JOIN TransferOperations transfer ON transfer.Id=operation.TransferOperationId
+            LEFT JOIN BatchCreationReceipts receipt ON receipt.BatchJobId=operation.BatchJobId
             JOIN BatchShareSettings settings ON settings.BatchJobId=operation.BatchJobId
               AND settings.SettingsFingerprint=operation.SettingsFingerprint
             JOIN BatchOutputAccounts output ON output.BatchJobId=operation.BatchJobId
@@ -257,6 +259,19 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
         var existingPermanent = !reader.IsDBNull(38) && reader.GetInt64(38) != 0;
         var existingUnlimited = !reader.IsDBNull(39) && reader.GetInt64(39) != 0;
         var acceptanceOnly = reader.GetInt64(40) != 0;
+        PromotionPlan? promotion = null;
+        string? destination = null;
+        if (!reader.IsDBNull(41))
+        {
+            var plans = System.Text.Json.JsonSerializer.Deserialize<PromotionPlan[]>(reader.GetString(41));
+            promotion = plans?.Single(p => p.AccountId == operation.AccountId)
+                ?? throw new InvalidDataException("广告插入方案缺失。");
+            promotion.Validate();
+            var path = reader.GetString(42);
+            if (!reader.IsDBNull(43) && !string.IsNullOrWhiteSpace(reader.GetString(43)))
+                path = path.TrimEnd('/') + "/" + reader.GetString(43).Trim();
+            destination = new RemotePath(path).Value;
+        }
         await reader.DisposeAsync().ConfigureAwait(false);
 
         await using var itemsCommand = Command(connection, transaction, """
@@ -274,7 +289,8 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
         var existing = existingShareId is null || existingShareUrl is null || existingCode is null
             ? null
             : new BaiduShareRecord(existingShareId, exact, existingShareUrl, existingCode, existingPermanent, existingUnlimited);
-        return new(operation, settings, Selected: true, shareEnabled, exact, decision, existing, acceptanceOnly);
+        return new(operation, settings, Selected: true, shareEnabled, exact, decision, existing, acceptanceOnly)
+            { Promotion = promotion, PromotionTarget = destination };
     }
 
     public Task<bool> TryMarkPreparingAsync(

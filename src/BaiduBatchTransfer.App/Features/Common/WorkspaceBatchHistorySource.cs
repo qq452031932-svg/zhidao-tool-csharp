@@ -20,7 +20,8 @@ public sealed class WorkspaceBatchHistorySource(BatchHistoryQuery query) : IWork
             item.BatchJobId,
             string.IsNullOrWhiteSpace(item.Name) ? $"批次 {item.BatchJobId.ToString("N")[..8]}" : item.Name,
             item.Status,
-            item.CreatedAt)).ToArray();
+            item.CreatedAt,
+            item.CompletedAt)).ToArray();
     }
 }
 

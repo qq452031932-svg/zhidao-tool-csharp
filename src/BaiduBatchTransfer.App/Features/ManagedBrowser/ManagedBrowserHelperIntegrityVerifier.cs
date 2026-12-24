@@ -203,7 +203,7 @@ public sealed class ManagedBrowserHelperIntegrityVerifier
 {
     public const int ManifestVersion = 1;
     public const string RequiredPythonVersion = "3.14.0";
-    public const string RequiredDistributionMode = "PersonalNonCommercial";
+    public const string RequiredDistributionMode = "Distributable";
     public const string EmbeddedManifestResourceName =
         "BaiduBatchTransfer.ManagedBrowserHelper.helper-manifest.json";
 

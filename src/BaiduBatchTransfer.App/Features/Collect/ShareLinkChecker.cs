@@ -16,7 +16,11 @@ public enum CollectLinkStatus
 }
 
 /// <summary>一次检测的结论。Reason 只写给用户看的原因和百度返回码，不含链接、提取码。</summary>
-public sealed record ShareLinkCheckResult(CollectLinkStatus Status, string Reason, bool LooksRateLimited = false);
+public sealed record ShareLinkCheckResult(CollectLinkStatus Status, string Reason, bool LooksRateLimited = false)
+{
+    // 仅在内存中用于核对备用资源，不拼进日志或检测原因。
+    internal string? SingleItemName { get; init; }
+}
 
 public interface IShareLinkChecker
 {
@@ -121,6 +125,9 @@ public sealed class ShareLinkChecker : IShareLinkChecker
     private static readonly HashSet<long> VerificationErrnos = [-62, -63, -64, 9019];
     private static readonly string[] InvalidMessageMarkers =
         ["链接出错", "不存在", "已失效", "已过期", "已被取消", "已取消", "已被删除", "已删除", "来晚了", "违规", "侵权"];
+    private static readonly HashSet<string> ResourceExtensions = new(StringComparer.OrdinalIgnoreCase)
+        { ".pdf", ".txt", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+          ".zip", ".rar", ".7z", ".mp4", ".mp3", ".flac", ".avi", ".mkv" };
 
     private static readonly HttpClient SharedClient = new(new HttpClientHandler
     {
@@ -206,19 +213,32 @@ public sealed class ShareLinkChecker : IShareLinkChecker
         if (!root.TryGetProperty("list", out var items) || items.ValueKind != JsonValueKind.Array)
             return new(CollectLinkStatus.Undetermined, "百度返回成功，但没有文件列表。");
         var count = items.GetArrayLength();
+        string? name = null;
+        if (count == 1 && items[0].ValueKind == JsonValueKind.Object)
+        {
+            name = ReadString(items[0], "server_filename");
+            if (!string.IsNullOrWhiteSpace(name) && items[0].TryGetProperty("isdir", out var dir)
+                && dir.ToString() == "0" && !name.Contains('/') && !name.Contains('\\'))
+                name = ResourceExtensions.Contains(System.IO.Path.GetExtension(name))
+                    ? System.IO.Path.GetFileNameWithoutExtension(name) : null;
+        }
         return count == 0
             ? new(CollectLinkStatus.Undetermined, "分享能打开，但文件列表为空。")
-            : new(CollectLinkStatus.Accessible, $"可访问，读到 {count}{(count >= 20 ? "+" : string.Empty)} 项文件。");
+            : new(CollectLinkStatus.Accessible, $"可访问，读到 {count}{(count >= 20 ? "+" : string.Empty)} 项文件。")
+                { SingleItemName = name };
     }
 
     private static ShareLinkCheckResult Classify(long errno, JsonElement root, string stage)
     {
         var message = ReadString(root, "show_msg") ?? ReadString(root, "err_msg") ?? string.Empty;
         var suffix = message.Length > 0 ? $"：{Truncate(message)}" : string.Empty;
-        if (InvalidErrnos.Contains(errno) || InvalidMessageMarkers.Any(marker => message.Contains(marker, StringComparison.Ordinal)))
-            return new(CollectLinkStatus.Invalid, $"分享已失效（百度返回 {errno}{suffix}）。");
-        if (VerificationErrnos.Contains(errno))
+        if (VerificationErrnos.Contains(errno) || message.Contains("验证码") || message.Contains("安全验证")
+            || message.Contains("频繁") || message.Contains("请求受限"))
             return new(CollectLinkStatus.Undetermined, $"百度要求验证或请求过于频繁（{errno}{suffix}），未能确认。", true);
+        var aboutShare = message.Contains("链接") || message.Contains("分享") || message.Contains("文件");
+        if (InvalidErrnos.Contains(errno) || (aboutShare && InvalidMessageMarkers.Any(marker =>
+                message.Contains(marker, StringComparison.Ordinal))))
+            return new(CollectLinkStatus.Invalid, $"分享已失效（百度返回 {errno}{suffix}）。");
         return new(CollectLinkStatus.Undetermined, $"{stage}时百度返回无法识别的结果（{errno}{suffix}），未能确认。");
     }
 

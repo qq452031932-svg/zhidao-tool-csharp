@@ -18,6 +18,9 @@ public sealed record ShareReference
         ExtractionCode = string.IsNullOrWhiteSpace(extractionCode) ? null : extractionCode.Trim();
     }
 
+    public FileApproval? Filter { get; init; }
+    public bool RequireTransferReceiptIds { get; init; }
+
     public string StableShareId { get; }
 
     public string OriginalUrl { get; }

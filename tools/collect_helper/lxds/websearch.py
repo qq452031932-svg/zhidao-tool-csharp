@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import requests
 
-from lxds.zhidao_parse import extract_pan_entries, extract_collect_entries
+from lxds.zhidao_parse import answer_text, extract_pan_entries, extract_collect_entries
 from lxds.collection_rules import (SITE_VARIANTS, SITE_QUERY_SUFFIXES, SITE_MAX_PAGES,
     SITE_BARREN_PAGES, SITE_BARREN_VARIANTS, SITE_DUP_RUN, SITE_DETAIL_PER_PAGE, SITE_MAX_VARIANTS)
 
@@ -199,7 +199,7 @@ class BaiduSiteSearchCollector(BaiduWebCollector):
                         if on_log:
                             on_log("知道详情页出现安全验证，停止本次补量")
                         return
-                    links = [entry for entry in extract_collect_entries(detail)
+                    links = [entry for entry in extract_collect_entries(answer_text(detail)[0])
                              if entry.get("link") and entry["link"] not in seen]
                     if not links:
                         dup_run += 1

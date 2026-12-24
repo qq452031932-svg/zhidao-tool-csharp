@@ -1,5 +1,8 @@
 ﻿using System.IO;
 using BaiduBatchTransfer.App.Features.Imports;
+using BaiduBatchTransfer.App.Features.Exclusions;
+using BaiduBatchTransfer.App.Features.Statistics;
+using BaiduBatchTransfer.App.Features.Promotions;
 using BaiduBatchTransfer.App.Features.Jobs;
 using BaiduBatchTransfer.App.Features.Collect;
 using BaiduBatchTransfer.App.Features.Common;
@@ -302,6 +305,14 @@ public static class AppBootstrap
 
         services.AddSingleton<BaiduSessionIdentityClient>();
         services.AddSingleton<BaiduWebApiClient>();
+        services.AddSingleton<FileExclusionPreviewService>();
+        services.AddSingleton(sp => new StatisticsJournal(Path.Combine(paths.RootDirectory, "statistics.db"),
+            sp.GetService<IRunLog>()));
+        services.AddSingleton<StatisticsReader>();
+        services.AddSingleton<PromotionServices>();
+        services.AddSingleton(sp => new AdInsertionViewModel(Path.Combine(paths.RootDirectory, "ad-insertion.json"),
+            sp.GetRequiredService<PromotionServices>()));
+        services.AddSingleton(_ => new FileExclusionViewModel(Path.Combine(paths.RootDirectory, "file-exclusions.json")));
         services.AddSingleton<LiveBaiduNetdiskAdapter>();
         services.AddSingleton<LiveBaiduShareAdapter>();
         services.AddSingleton<BaiduAdapterConcurrencyGate>();
@@ -642,7 +653,8 @@ public static class AppBootstrap
                     sp.GetRequiredService<IAsyncDelay>(),
                     sp.GetRequiredService<TimeProvider>(),
                     sp.GetRequiredService<ShareSubmissionEngine>(),
-                    allowLegacySessionForAnyProfile: true));
+                    allowLegacySessionForAnyProfile: true,
+                    promotions: sp.GetRequiredService<PromotionServices>()));
         services.AddSingleton<IShareOperationExecutor>(sp =>
             sp.GetRequiredService<ShareOperationExecutor>());
         services.AddSingleton<ManagedTransferAcceptanceRunner>();
@@ -947,7 +959,12 @@ public sealed class AppShellFactory(
     IRunLog? runLog = null,
     EndBatchService? endBatchService = null,
     StartupNotices? startupNotices = null,
-    IZhidaoAccountStore? zhidaoAccountStore = null) : IAppShellFactory
+    IZhidaoAccountStore? zhidaoAccountStore = null,
+    FileExclusionViewModel? fileExclusions = null,
+    FileExclusionPreviewService? exclusionPreview = null,
+    AdInsertionViewModel? adInsertion = null,
+    StatisticsJournal? journal = null,
+    StatisticsReader? statistics = null) : IAppShellFactory
 {
     public async Task<MainWindow> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -1080,10 +1097,15 @@ public sealed class AppShellFactory(
             runLog,
             endBatchService,
             startupNotices);
+        var filterSettings = fileExclusions ?? new FileExclusionViewModel(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BaiduBatchTransfer", "file-exclusions.json"));
+        transferViewModel.Exclusions = filterSettings;
+        transferViewModel.PreviewService = exclusionPreview;
+        var advertising = adInsertion ?? new AdInsertionViewModel(null, null);
+        advertising.ReplaceAccounts(accounts);
+        transferViewModel.Promotions = advertising;
+        transferViewModel.Statistics = journal;
         var transferWorkspace = new TransferWorkspaceView(transferViewModel);
-        // 首页在 ReadLicenseSettings 之后才能装配，因为它要显示授权状态。
-        object homeWorkspace = new DeferredWorkspaceView(
-            new DeferredWorkspaceViewModel("首页", "功能建设中"));
         var shareAnalyticsViewModel = new ShareAnalyticsViewModel(
             shareAnalyticsService,
             shareAnalyticsProjector,
@@ -1094,13 +1116,9 @@ public sealed class AppShellFactory(
             resultSaveDialog,
             licenseGate: licenseGate,
             runLog: runLog);
-        var shareDataWorkspace = new ShareAnalyticsView(shareAnalyticsViewModel);
-        var adInsertionWorkspace = new DeferredWorkspaceView(
-            new DeferredWorkspaceViewModel("广告插入", "功能建设中"));
-        var fileExclusionWorkspace = new DeferredWorkspaceView(
-            new DeferredWorkspaceViewModel("文件排除", "功能建设中"));
-        var statisticsWorkspace = new DeferredWorkspaceView(
-            new DeferredWorkspaceViewModel("数据统计", "功能建设中"));
+        var adInsertionWorkspace = new AdInsertionView(advertising);
+        var fileExclusionWorkspace = new FileExclusionView(filterSettings);
+        var statisticsWorkspace = new StatisticsView(statistics, resultSaveDialog, shareAnalyticsViewModel);
         MainWindow? mainWindow = null;
         var uiDispatcher = System.Windows.Application.Current?.Dispatcher ??
             System.Windows.Threading.Dispatcher.CurrentDispatcher;
@@ -1155,9 +1173,6 @@ public sealed class AppShellFactory(
             readMachineCode: () => new MachineFingerprintProvider().GetMachineHash(),
             copyToClipboard: text => _ = textClipboard.SetTextAsync(text));
         var settingsWorkspace = new SettingsView(settingsViewModel);
-        // 首页不碰授权状态：页头有常驻徽标，设置中心有完整卡片（含激活按钮与机器
-        // 绑定状态）。同一份信息摆三处，只会在三处不一致时让人更困惑。
-        homeWorkspace = new HomeWorkspaceView(new HomeWorkspaceViewModel());
         var collectSession = new CollectHelperSession();
         var collectViewModel = new CollectViewModel(collectSession,
             keywordFileDialog: new WpfKeywordFileDialog(),
@@ -1170,7 +1185,7 @@ public sealed class AppShellFactory(
                     transferViewModel.IsConfigurationExpanded = true;
                     transferViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
                     mainViewModel?.ShowBatchTransferCommand.Execute(null);
-                }),
+                }, statistics: journal),
             pauseStore: collectPauseStore,
             runLog: runLog,
             linkChecker: new ShareLinkChecker(),
@@ -1193,7 +1208,36 @@ public sealed class AppShellFactory(
                 },
                 readClipboard: () => System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : null,
                 runLog: runLog));
+        collectViewModel.Statistics = journal;
         var collectWorkspace = new CollectView { DataContext = collectViewModel };
+        void NavigateFromHome(HomeTarget target)
+        {
+            if (mainViewModel is null || shellLifetime.IsCancellationRequested) return;
+            if (target is HomeTarget.Transfer or HomeTarget.TransferLog)
+            {
+                mainViewModel.ShowBatchTransferCommand.Execute(null);
+                transferWorkspace.ExpandLogs.IsChecked = target == HomeTarget.TransferLog;
+                if (target == HomeTarget.Transfer && !transferViewModel.IsBatchInProgress)
+                    transferViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
+                return;
+            }
+            mainViewModel.ShowCollectCommand.Execute(null);
+            // 只定位问题行，不改变已选结果或账号勾选。
+            uiDispatcher.InvokeAsync(() =>
+            {
+                if (!collectWorkspace.IsLoaded) return;
+                if (target == HomeTarget.Accounts && collectViewModel.AccountList?.Accounts
+                    .FirstOrDefault(a => a.State == ZhidaoAccountState.Expired) is { } account)
+                    collectWorkspace.AccountsGrid.ScrollIntoView(account);
+                if (target == HomeTarget.Links && collectViewModel.Resources
+                    .FirstOrDefault(r => r.LinkStatus == CollectLinkStatus.Invalid) is { } row)
+                    collectWorkspace.ResultsGrid.ScrollIntoView(row);
+                if (target == HomeTarget.CollectLog && collectViewModel.Logs.LastOrDefault() is { } log)
+                    collectWorkspace.RunLogList.ScrollIntoView(log);
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        var homeWorkspace = new HomeWorkspaceView(new HomeWorkspaceViewModel(
+            collectViewModel, runPanelViewModel, journal, jobResultsWorkflow, NavigateFromHome));
         var shareViewModel = new ShareWorkspaceViewModel(
             accounts.Select(account => new ShareAccountOption(account.AccountId, account.DisplayName)).ToArray(),
             remoteResourcePicker,
@@ -1214,14 +1258,15 @@ public sealed class AppShellFactory(
             snapshot =>
             {
                 wizardViewModel.ReloadAccounts(snapshot);
+                advertising.ReplaceAccounts(snapshot);
                 shareViewModel.ReloadAccounts(snapshot
                     .Select(account => new ShareAccountOption(account.AccountId, account.DisplayName))
                     .ToArray());
+                statisticsWorkspace.AccountsChanged();
             },
             DispatchOnUiAsync);
         mainViewModel = new MainWindowViewModel(
             homeWorkspace,
-            shareDataWorkspace,
             transferWorkspace,
             adInsertionWorkspace,
             fileExclusionWorkspace,
@@ -1233,12 +1278,9 @@ public sealed class AppShellFactory(
             initialActiveAccountCount,
             accounts: wizardViewModel.Accounts,
             refreshAccountCapacity: accountCapacityRefreshService.RefreshAsync,
-            selectShareAnalyticsAccount: shareAnalyticsViewModel.SelectAccount,
             initialShareAnalyticsAccountId: preferredShareAnalyticsAccountId,
             saveShareAnalyticsAccount: shareAnalyticsPreferenceStore.SaveLastViewedAccountAsync,
             shareAnalyticsPreferenceLoadFailed: shareAnalyticsPreferenceLoadFailed,
-            enterShareData: shareAnalyticsViewModel.EnterAsync,
-            leaveShareData: shareAnalyticsViewModel.Leave,
             licenseAuthorizationState: licenseAuthorizationState,
             collectWorkspace: collectWorkspace);
         mainViewModel.ConfigureOtaAcceptanceBuild(buildInfo.IsOtaAcceptanceBuild);
@@ -1289,7 +1331,14 @@ public sealed class AppShellFactory(
                 shellLifetime.Token).ConfigureAwait(true);
         }
 
-        void OnLoaded(object? _, System.Windows.RoutedEventArgs __) => Observe(HandleLoadedAsync());
+        void OnLoaded(object? _, System.Windows.RoutedEventArgs __)
+        {
+            Observe(HandleLoadedAsync());
+            if (statistics is not null && runtimeState.CoordinatorMayStart)
+                Observe(statisticsWorkspace.StartDailyAsync(
+                    new StatisticsSync(statistics, shareAnalyticsService, licenseGate, timeProvider, runLog),
+                    shellLifetime.Token));
+        }
         void OnClosed(object? _, EventArgs __)
         {
             if (Interlocked.Exchange(ref shellClosed, 1) != 0) return;

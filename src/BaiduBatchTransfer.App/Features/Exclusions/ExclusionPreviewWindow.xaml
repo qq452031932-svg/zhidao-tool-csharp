@@ -1,0 +1,41 @@
+<Window x:Class="BaiduBatchTransfer.App.Features.Exclusions.ExclusionPreviewWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Icon="{DynamicResource ProductWindowIcon}"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="900" Height="620" MinWidth="660" MinHeight="440"
+ Title="文件排除 · 转存前预览" WindowStartupLocation="CenterOwner" Background="{StaticResource PageBrush}" ShowInTaskbar="False">
+ <Grid Margin="20">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel>
+   <DockPanel>
+    <ComboBox x:Name="FilterBox" Width="136" DockPanel.Dock="Right" SelectedIndex="0" SelectionChanged="FilterChanged" AutomationProperties.Name="预览结果筛选">
+     <ComboBoxItem Content="全部项目"/><ComboBoxItem Content="只看排除"/><ComboBoxItem Content="只看保留"/><ComboBoxItem Content="只看未读取"/>
+    </ComboBox>
+    <TextBlock Text="确认本批转存内容" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+   </DockPanel>
+   <TextBlock x:Name="Summary" Text="正在读取分享目录…" Margin="0,10,0,9" TextWrapping="Wrap" Foreground="{StaticResource BrandBrush}"/>
+   <ProgressBar x:Name="Busy" IsIndeterminate="True" Height="3" Margin="0,0,0,7"/>
+  </StackPanel>
+  <DataGrid x:Name="List" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" EnableRowVirtualization="True" RowHeight="33">
+   <DataGrid.Resources>
+    <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+     <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Content.Text}"/>
+    </Style>
+   </DataGrid.Resources>
+   <DataGrid.Columns>
+    <DataGridTextColumn Header="来源行" Binding="{Binding SourceRow}" Width="82"/>
+    <DataGridTextColumn Header="文件 / 文件夹" Binding="{Binding Path}" Width="2*" MinWidth="160"/>
+    <DataGridTextColumn Header="大小" Binding="{Binding Size}" Width="98"/>
+    <DataGridTextColumn Header="处理" Binding="{Binding Status}" Width="86"/>
+    <DataGridTextColumn Header="原因" Binding="{Binding Reason}" Width="1.45*" MinWidth="120"/>
+   </DataGrid.Columns>
+  </DataGrid>
+  <StackPanel Grid.Row="2">
+   <TextBlock x:Name="Hint" Foreground="#92400E" TextWrapping="Wrap" Margin="0,12" Text="只读预览，尚未提交转存。取消不会更改导入列表。"/>
+   <CheckBox x:Name="AcceptChanges" Visibility="Collapsed" Checked="CheckChanged" Unchecked="CheckChanged" Content="我已了解并接受以上目录变化或跳过未读取的链接" Margin="0,0,0,10"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button Content="取消" IsCancel="True" Style="{StaticResource SecondaryButtonStyle}" Width="88"/>
+    <Button Content="使用这份清单" x:Name="ContinueButton" Click="Continue" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0"/>
+   </StackPanel>
+  </StackPanel>
+ </Grid>
+</Window>

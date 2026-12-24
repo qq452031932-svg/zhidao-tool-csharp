@@ -3,61 +3,171 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              AutomationProperties.Name="任务结果">
     <Grid>
+        <Grid.Resources>
+            <DataTemplate x:Key="ResultStatus">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusGlyph" FontFamily="Segoe MDL2 Assets" Text="&#xE823;" Foreground="#738691"
+                               VerticalAlignment="Center" Margin="0,0,8,0" FontSize="16"/>
+                    <TextBlock x:Name="StatusText" Text="{Binding}" Foreground="#596D78" VerticalAlignment="Center"/>
+                </StackPanel>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding}" Value="成功">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE73E;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#09833E"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#09833E"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="已分享">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE73E;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#09833E"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#09833E"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="复用已有分享">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE73E;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#09833E"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#09833E"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="失败">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xEA39;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#C42828"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#C42828"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="分享中">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE895;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#007C72"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#007C72"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="转存中">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE895;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#007C72"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#007C72"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="暂停">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE769;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#9F6513"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#9F6513"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="结果待确认">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE7BA;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#9F6513"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#9F6513"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="已取消">
+                        <Setter TargetName="StatusGlyph" Property="Text" Value="&#xE711;"/>
+                        <Setter TargetName="StatusGlyph" Property="Foreground" Value="#62717A"/>
+                        <Setter TargetName="StatusText" Property="Foreground" Value="#62717A"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="—"><Setter TargetName="StatusGlyph" Property="Visibility" Value="Hidden"/></DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="未启用分享"><Setter TargetName="StatusGlyph" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+            <Style x:Key="RowAction" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Foreground" Value="#007C72"/>
+                <Setter Property="Height" Value="24"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Left"/>
+                <Setter Property="Margin" Value="0"/>
+            </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <!-- 四个计数字不值得包一张带边框的卡片：那层边框加内边距把一行字
-             撑成了近 50 像素，而这些垂直空间本该给下面的结果表格。 -->
-        <Border Padding="2,0" Margin="0,0,0,6">
-            <StackPanel>
-                <WrapPanel>
-                    <TextBlock Text="资源：" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding ResourceCount, StringFormat={}{0:N0}}" FontWeight="SemiBold" Margin="0,0,18,0" />
-                    <TextBlock Text="操作：" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding OperationCount, StringFormat={}{0:N0}}" FontWeight="SemiBold" Margin="0,0,18,0" />
-                    <TextBlock Text="失败：" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding FailedCount, StringFormat={}{0:N0}}" FontWeight="SemiBold" Margin="0,0,18,0" />
-                    <TextBlock Text="暂停：" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding PausedCount, StringFormat={}{0:N0}}" FontWeight="SemiBold" />
-                </WrapPanel>
-            </StackPanel>
-        </Border>
-        <DataGrid x:Name="ResultsGrid" Grid.Row="1" ItemsSource="{Binding Items}"
+        <DataGrid x:Name="ResultsGrid" Grid.Row="0" BorderThickness="0" ItemsSource="{Binding Items}"
                   SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
-                  Style="{StaticResource DenseDataGridStyle}" RowHeight="34" ColumnHeaderHeight="38"
+                  Style="{StaticResource DenseDataGridStyle}" RowHeight="38" ColumnHeaderHeight="38"
                   AutoGenerateColumns="False" IsReadOnly="True"
                   EnableRowVirtualization="True" EnableColumnVirtualization="True"
                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                   ScrollViewer.CanContentScroll="True" SelectionMode="Single">
             <DataGrid.Columns>
-                <!-- 短内容列按内容自适应，长文本列按比例并设最小宽度：原先 440px 的固定列
-                     吃掉了大部分宽度，标题与链接被压到几十像素而截断。 -->
-                <DataGridTextColumn Header="序号" Binding="{Binding CandidateSequence}" Width="Auto" MinWidth="56" />
-                <DataGridTextColumn Header="标题" Binding="{Binding ResolvedTitle}" Width="2*" MinWidth="140" />
-                <DataGridTextColumn Header="账号" Binding="{Binding AccountDisplayName}" Width="Auto" MinWidth="88" />
-                <DataGridTextColumn Header="原链接" Binding="{Binding OriginalShareUrl}" Width="2*" MinWidth="160" />
-                <DataGridTextColumn Header="百度保存目录" Binding="{Binding TargetPath}" Width="*" MinWidth="120" />
-                <DataGridTextColumn Header="转存状态" Binding="{Binding TransferStatusText}" Width="Auto" MinWidth="84" />
-                <DataGridTextColumn Header="转存提示" Binding="{Binding TransferDetailMessage}" Width="2*" MinWidth="140" />
-                <DataGridTextColumn Header="分享状态" Binding="{Binding ShareStatusText}" Width="Auto" MinWidth="84" />
-                <DataGridTextColumn Header="新分享链接" Binding="{Binding GeneratedShareUrl}" Width="2*" MinWidth="160" />
-                <DataGridTextColumn Header="新提取码" Binding="{Binding GeneratedExtractionCode}" Width="Auto" MinWidth="88" />
+                <DataGridTextColumn Header="序号" Binding="{Binding CandidateSequence}" Width="78" />
+                <DataGridTemplateColumn Header="资源名称" Width="2.2*" MinWidth="130" SortMemberPath="ResolvedTitle" ClipboardContentBinding="{Binding ResolvedTitle}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <DockPanel ToolTip="{Binding AccountDisplayName, StringFormat=转存账号：{0}}">
+                                <Path Data="M1,3 Q1,1 3,1 H8 L11,4 H18 Q20,4 20,6 V15 Q20,17 18,17 H3 Q1,17 1,15 Z"
+                                      Fill="#FFDB65" Stroke="#E89C14" StrokeThickness="1.2" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Text="{Binding ResolvedTitle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="转存状态" Width="*" MinWidth="126" SortMemberPath="TransferStatusText" ClipboardContentBinding="{Binding TransferStatusText}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ContentControl Content="{Binding TransferLabel}" ContentTemplate="{StaticResource ResultStatus}" ToolTip="{Binding TransferStatusText}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="分享状态" Width="*" MinWidth="138" SortMemberPath="ShareStatusText" ClipboardContentBinding="{Binding ShareStatusText}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ContentControl Content="{Binding ShareLabel}" ContentTemplate="{StaticResource ResultStatus}" ToolTip="{Binding ShareStatusText}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="操作" Width="144">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <TextBlock x:Name="NoAction" Text="—" Foreground="#86959F" Margin="18,0,0,0"/>
+                                <Button x:Name="CopyRow" Visibility="Collapsed" Style="{StaticResource RowAction}" ToolTip="复制链接和提取码"
+                                        AutomationProperties.Name="复制链接和提取码"
+                                        Command="{Binding DataContext.CopyGeneratedShareCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8C8;" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <TextBlock Text="复制链接"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ShowReason" Visibility="Collapsed" Style="{StaticResource RowAction}" Content="查看原因"
+                                        Foreground="#BE1D24" ToolTip="{Binding FailureReason}" Command="ApplicationCommands.Properties" CommandParameter="{Binding}"/>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding HasGeneratedShare}" Value="True">
+                                    <Setter TargetName="NoAction" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="CopyRow" Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasFailure}" Value="True">
+                                    <Setter TargetName="NoAction" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="CopyRow" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="ShowReason" Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Visibility="Collapsed" Header="账号" Binding="{Binding AccountDisplayName}" Width="Auto" MinWidth="88" />
+                <DataGridTextColumn Visibility="Collapsed" Header="原链接" Binding="{Binding OriginalShareUrl}" Width="2*" MinWidth="160" />
+                <DataGridTextColumn Visibility="Collapsed" Header="百度保存目录" Binding="{Binding TargetPath}" Width="*" MinWidth="120" />
+                <DataGridTextColumn Visibility="Collapsed" Header="转存提示" Binding="{Binding TransferDetailMessage}" Width="2*" MinWidth="140" />
+                <DataGridTextColumn Visibility="Collapsed" Header="新分享链接" Binding="{Binding GeneratedShareUrl}" Width="2*" MinWidth="160" />
+                <DataGridTextColumn Visibility="Collapsed" Header="新提取码" Binding="{Binding GeneratedExtractionCode}" Width="Auto" MinWidth="88" />
             </DataGrid.Columns>
         </DataGrid>
-        <Grid Grid.Row="2" Margin="0,8,0,0">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <WrapPanel KeyboardNavigation.TabNavigation="Local">
-                <Button Content="下一页" Command="{Binding LoadNextPageCommand}" />
-                <Button Content="刷新结果" Command="{Binding RefreshCommand}" Margin="10,0,0,10" />
-                <Button Content="选中失败" Command="{Binding SelectFailedCommand}" Margin="10,0,0,10" />
-                <Button Content="清除选择" Command="{Binding ClearSelectionCommand}" Margin="10,0,0,10" />
-                <Button Content="复制链接和提取码" Command="{Binding CopyGeneratedShareCommand}"
-                        CommandParameter="{Binding SelectedItem, ElementName=ResultsGrid}" Margin="10,0,0,10" />
-                <Button Content="另存结果表格" Command="{Binding SaveAsCommand}" Margin="10,0,0,10" />
+        <DockPanel Grid.Row="1" Margin="0,6,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="下一页" Command="{Binding LoadNextPageCommand}" Padding="9,2" Height="28">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                            <Style.Triggers>
+                                <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="刷新结果" Command="{Binding RefreshCommand}" Padding="10,2" Height="28"/>
+                <Button Content="另存结果表格" Command="{Binding SaveAsCommand}" Padding="10,2" Height="28" />
                 <Menu VerticalAlignment="Center" Background="Transparent">
                     <MenuItem Header="更多">
+                        <MenuItem x:Name="DetailColumnsToggle" Header="显示详细列" IsCheckable="True"/>
+                        <MenuItem Header="复制链接和提取码" Command="{Binding CopyGeneratedShareCommand}"
+                                  CommandParameter="{Binding SelectedItem, ElementName=ResultsGrid}"/>
+                        <Separator/>
+                        <MenuItem Header="选中失败" Command="{Binding SelectFailedCommand}"/>
+                        <MenuItem Header="清除选择" Command="{Binding ClearSelectionCommand}"/>
                         <MenuItem Header="重试分享" Command="{Binding RetryShareOnlyCommand}" />
                         <MenuItem Header="继续转存" Command="{Binding ResumeTransferCommand}" />
                         <MenuItem Header="继续分享" Command="{Binding ResumeShareCommand}" />
@@ -69,13 +179,10 @@
                         <MenuItem Header="取消另存" Command="{Binding CancelSaveCommand}" />
                     </MenuItem>
                 </Menu>
-            </WrapPanel>
-            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
-                <TextBlock Text="{Binding StatusMessage}" AutomationProperties.LiveSetting="Polite"
-                           AutomationProperties.Name="{Binding StatusMessage}" />
-                <TextBlock Text="  已写入：" Margin="16,0,0,0" />
-                <TextBlock Text="{Binding ExportedRows, StringFormat={}{0:N0}}" />
             </StackPanel>
-        </Grid>
+            <TextBlock Text="{Binding StatusMessage}" TextTrimming="CharacterEllipsis" Margin="2,0,10,0" FontSize="12" VerticalAlignment="Center"
+                       Foreground="{StaticResource MutedBrush}" ToolTip="{Binding StatusMessage}"
+                       AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{Binding StatusMessage}"/>
+        </DockPanel>
     </Grid>
 </UserControl>

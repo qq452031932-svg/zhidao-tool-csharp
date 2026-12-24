@@ -1,4 +1,4 @@
-﻿namespace BaiduBatchTransfer.App.Features.Home;
+namespace BaiduBatchTransfer.App.Features.Home;
 
 public sealed record ChangelogEntry(string Version, string ReleasedOn, IReadOnlyList<string> Items);
 
@@ -14,6 +14,16 @@ public static class ApplicationChangelog
 {
     public static IReadOnlyList<ChangelogEntry> Entries { get; } =
     [
+        new("1.1.17", "2026-12-24",
+        [
+            "首页改为工作台，可查看最近任务和处理进度，软件介绍与更新日志移至设置中心。",
+            "简化批量转存页面，保留运行日志，方便查看任务结果和失败原因。",
+            "新增文件排除和广告插入，可跳过不需要的文件，按设置在分享前向文件夹添加素材。",
+            "知道采集可从同一问题的多条回答中查找资源，改进重复链接处理和采集结果检查。采集前请先导入并勾选知道账号。",
+            "数据统计整合为统计总览和分享明细。软件运行时每天自动同步已登录的网盘账号，也可手动刷新，失败时保留上次数据。",
+            "分享明细支持按账号筛选、查看单条分享近五天的浏览、下载和被转存数据，并导出筛选结果。",
+            "优化任务栏图标在小尺寸下的显示。",
+        ]),
         new("1.1.16", "2026-12-05",
         [
             "修复部分有效 Cookie 在知道账号验证时被提示「暂时无法验证」的问题",

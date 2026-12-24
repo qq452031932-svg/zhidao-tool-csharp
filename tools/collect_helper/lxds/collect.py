@@ -18,7 +18,7 @@ from lxds.page_cache import CachedFetcher, TaskPageCache
 
 _SEARCH_URL = "https://zhidao.baidu.com/search?lm=0&rn=10&pn={}&fr=search&dyTabStr=null&word={}"
 _STATS = ("found", "ok", "risk", "skipped_generic", "no_link", "no_pwd", "dead",
-          "detail_empty", "parse_warn", "barren_pages", "abnormal_pages", "idle_pages", "filtered_date")
+          "detail_empty", "parse_warn", "barren_pages", "abnormal_pages", "idle_pages", "filtered_date", "duplicates")
 
 class CollectWorker(CollectionEngine):
     """以普通 callback 驱动精准或模糊采集任务。"""
@@ -142,7 +142,8 @@ class CollectWorker(CollectionEngine):
         self.items = [{"资源名称": row.get("资源名称", row.get("name", "")),
                        "资源链接": row.get("资源链接", row.get("link", "")),
                        "提取码": row.get("提取码", row.get("pwd", "")),
-                       "来源链接": row.get("来源链接", row.get("source_url", ""))}
+                       "来源链接": row.get("来源链接", row.get("source_url", "")),
+                       **({"backups": row["backups"][:2]} if isinstance(row.get("backups"), list) else {})}
                       for row in payload.get("items", [])]
         self._item_dates = payload.get("item_dates", {})
         self._item_keywords = payload.get("item_keywords", {})
@@ -209,7 +210,7 @@ class CollectWorker(CollectionEngine):
             payload.update(done_queries=sorted(self.done_queries), query_cursor=self._query_cursor)
         save(self.checkpoint_path, payload)
 
-    def _add(self, name: str, link: str, pwd: str, source_url: str, *, item_date: str = "",
+    def _add(self, name: str, link: str, pwd: str, source_url: str, *, candidates=(), item_date: str = "",
              item_keyword: str = "", coverage_page: str = "") -> bool:
         if self._has_date_cap() and not self._known_date_within(item_date):
             return False
@@ -217,15 +218,29 @@ class CollectWorker(CollectionEngine):
             return False
         key = collect_link_key(link)
         if key in self.seen_keys:
-            self.on_log(f"跳过重复链接：{link}")
+            self.stats["duplicates"] += 1
+            self.on_log("跳过重复链接")
             return False
         self.seen_keys.add(key)
         name_key = name.strip().lower()
         if self.dedupe_names and name_key in self.seen_names:
+            self.stats["duplicates"] += 1
             self.on_log(f"跳过重复名称：{name}")
             return False
         row = {"资源名称": name, "资源链接": link, "提取码": pwd,
                "来源链接": source_url}
+        # 同一道题只展示一个结果。备用项不计数，确认失效且文件名匹配才由宿主启用。
+        backups = {}
+        for candidate in candidates:
+            url = candidate.get("link", "")
+            code = candidate.get("pwd", "")
+            other = collect_link_key(url)
+            if url and code and other not in self.seen_keys:
+                backups.setdefault(other, {"link": url, "pwd": code})
+            if len(backups) == 2:
+                break
+        if backups:
+            row["backups"] = list(backups.values())
         self.items.append(row)
         if item_date:
             self._item_dates[key] = item_date

@@ -354,6 +354,26 @@ public sealed partial class OperationExecutorTests
         Assert.Equal(errorKind.ToString(), store.FailureCode);
     }
 
+    [Theory]
+    [InlineData(BaiduErrorKind.FileCountLimitExceeded, false, "FileCountLimitExceeded")]
+    [InlineData(BaiduErrorKind.DuplicateSkipped, false, "DuplicateSkipped")]
+    [InlineData(BaiduErrorKind.DuplicateSkipped, true, "DuplicateEvidenceUnavailable")]
+    public async Task ConfirmedTransferRejectionIsLocalToOneAccount(BaiduErrorKind kind, bool exact, string code)
+    {
+        var snapshot = Snapshot(createFolderName: null) with { RequiresExactShareEvidence = exact };
+        var store = new RecordingExecutionStore(snapshot);
+        var adapter = new RecordingAdapter
+        {
+            SaveResult = BaiduAdapterResult<TransferReceipt>.Failure(kind, null,
+                submissionAcceptance: SubmissionAcceptance.DefinitelyNotAccepted),
+        };
+        await Executor(store, adapter).ExecuteAsync(snapshot.OperationId);
+        Assert.False(store.ResultPending);
+        Assert.False(store.InvalidForAllAccounts);
+        Assert.Equal(code, store.FailureCode);
+        Assert.Equal(1, adapter.SaveCalls);
+    }
+
     [Fact]
     public async Task DefiniteAccountFailureReturnedAfterSubmitDoesNotBecomeResultPending()
     {
@@ -638,6 +658,7 @@ public sealed partial class OperationExecutorTests
         public OperationExecutionSnapshot Snapshot { get; } = snapshot;
         public Exception? LoadException { get; init; }
         public List<(int Order, string Name)> Events { get; } = [];
+        public bool InvalidForAllAccounts { get; private set; }
         public string? FailureCode { get; private set; }
         public string? FailureMessage { get; private set; }
         public string? AdapterRequestId { get; private set; }
@@ -737,6 +758,7 @@ public sealed partial class OperationExecutorTests
         public Task MarkFailedAsync(Guid operationId, string code, string safeMessage, bool globallyInvalid,
             DateTimeOffset now, CancellationToken cancellationToken = default, int? expectedAttemptCount = null)
         {
+            InvalidForAllAccounts = globallyInvalid;
             FailureCode = code;
             FailureMessage = safeMessage;
             Events.Add((++order, "Failed"));

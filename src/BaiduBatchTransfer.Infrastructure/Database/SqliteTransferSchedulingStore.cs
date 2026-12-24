@@ -1253,7 +1253,7 @@ public sealed class SqliteTransferSchedulingStore :
     {
         await using var connection = await factory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = Command(connection, null,
-            "SELECT o.Id,o.AssignedAccountId,o.AttemptCount,o.ConfirmationDescriptorJson,o.AdapterRequestId,o.RemoteItemIdsJson,EXISTS(SELECT 1 FROM ShareOperations share WHERE share.TransferOperationId=o.Id AND share.Status='WaitingTransfer'),o.BatchJobId,r.NormalizedShareId,r.ShareUrl,r.ExtractionCode,o.ExecutionEngineVersion,o.BrowserFamily,o.ProfileId,o.InstallationId,o.SessionId,b.DirectBackground,o.UnknownResubmissionCount FROM TransferOperations o JOIN ResourceItems r ON r.Id=o.ResourceItemId JOIN BatchJobs b ON b.Id=o.BatchJobId WHERE o.Id=$id AND o.Status='ResultPending' AND o.SubmitState='PendingConfirmation' AND o.TargetSlotState='Reserved' AND o.ConfirmationDescriptorJson IS NOT NULL;");
+            "SELECT o.Id,o.AssignedAccountId,o.AttemptCount,o.ConfirmationDescriptorJson,o.AdapterRequestId,o.RemoteItemIdsJson,EXISTS(SELECT 1 FROM ShareOperations share WHERE share.TransferOperationId=o.Id AND share.Status='WaitingTransfer'),o.BatchJobId,r.NormalizedShareId,r.ShareUrl,r.ExtractionCode,o.ExecutionEngineVersion,o.BrowserFamily,o.ProfileId,o.InstallationId,o.SessionId,b.DirectBackground,o.UnknownResubmissionCount," + ExclusionColumns + " FROM TransferOperations o JOIN ResourceItems r ON r.Id=o.ResourceItemId JOIN BatchJobs b ON b.Id=o.BatchJobId LEFT JOIN BatchCreationReceipts receipt ON receipt.BatchJobId=b.Id WHERE o.Id=$id AND o.Status='ResultPending' AND o.SubmitState='PendingConfirmation' AND o.TargetSlotState='Reserved' AND o.ConfirmationDescriptorJson IS NOT NULL;");
         Add(command, "$id", Id(operationId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
@@ -1269,7 +1269,7 @@ public sealed class SqliteTransferSchedulingStore :
                 new ShareReference(
                     reader.GetString(8),
                     reader.GetString(9),
-                    ReadString(reader, 10)),
+                    ReadString(reader, 10)) { Filter = ReadApproval(reader, 18), RequireTransferReceiptIds = reader.GetInt64(20) != 0 },
                 SqliteExecutionProfileSnapshotCodec.Read(reader, 11),
                 reader.GetInt64(16) != 0,
                 reader.GetInt32(17))
@@ -1522,11 +1522,29 @@ public sealed class SqliteTransferSchedulingStore :
     Task<OperationExecutionSnapshot?> IOperationExecutionStore.LoadAsync(Guid operationId, CancellationToken cancellationToken) =>
         LoadOperationCoreAsync(operationId, cancellationToken);
 
+    // 批次收据与转存任务在同一事务内落库。旧批次没有 Exclusions，继续按原逻辑处理。
+    private const string ExclusionColumns = """
+        json_extract(receipt.ConfirmationSummaryJson,'$.Exclusions.Rules'),
+        CASE WHEN json_type(receipt.ConfirmationSummaryJson,'$.Exclusions')='object'
+            THEN COALESCE(json_extract(receipt.ConfirmationSummaryJson,'$.Exclusions.Hashes.' || r.NormalizedShareId),'') END,
+        CASE WHEN json_type(receipt.ConfirmationSummaryJson,'$.Promotions')='array' THEN 1 ELSE 0 END
+        """;
+
+    private static FileApproval? ReadApproval(SqliteDataReader reader, int start)
+    {
+        if (reader.IsDBNull(start) && reader.IsDBNull(start + 1)) return null;
+        if (reader.IsDBNull(start) || reader.IsDBNull(start + 1) || reader.GetString(start + 1).Length != 64)
+            throw new InvalidOperationException("缺少已确认的文件清单。");
+        var rules = System.Text.Json.JsonSerializer.Deserialize<FileExclusionRules>(reader.GetString(start))
+            ?? throw new InvalidOperationException("无法读取文件排除规则。");
+        return new(rules, reader.GetString(start + 1));
+    }
+
     private async Task<OperationExecutionSnapshot?> LoadOperationCoreAsync(Guid operationId, CancellationToken cancellationToken)
     {
         await using var connection = await factory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = Command(connection, null,
-            "SELECT o.Id,o.AssignedAccountId,r.NormalizedShareId,r.ShareUrl,r.ExtractionCode,o.TargetPath,o.CreateFolderName,b.DuplicatePolicy,o.OperationFingerprint,EXISTS(SELECT 1 FROM ShareOperations share WHERE share.TransferOperationId=o.Id AND share.Status='WaitingTransfer'),o.AttemptCount,o.SubmitState,o.BatchJobId,o.SubmitState='PreparingToSubmit' AND EXISTS(SELECT 1 FROM WebAutomationAttempts attempt WHERE attempt.OperationId=o.Id AND attempt.AccountId=o.AssignedAccountId AND attempt.Generation=o.AttemptCount AND attempt.OwnerKind='Transfer'),o.ExecutionEngineVersion,o.BrowserFamily,o.ProfileId,o.InstallationId,o.SessionId FROM TransferOperations o JOIN ResourceItems r ON r.Id=o.ResourceItemId JOIN BatchJobs b ON b.Id=o.BatchJobId WHERE o.Id=$id;");
+            "SELECT o.Id,o.AssignedAccountId,r.NormalizedShareId,r.ShareUrl,r.ExtractionCode,o.TargetPath,o.CreateFolderName,b.DuplicatePolicy,o.OperationFingerprint,EXISTS(SELECT 1 FROM ShareOperations share WHERE share.TransferOperationId=o.Id AND share.Status='WaitingTransfer'),o.AttemptCount,o.SubmitState,o.BatchJobId,o.SubmitState='PreparingToSubmit' AND EXISTS(SELECT 1 FROM WebAutomationAttempts attempt WHERE attempt.OperationId=o.Id AND attempt.AccountId=o.AssignedAccountId AND attempt.Generation=o.AttemptCount AND attempt.OwnerKind='Transfer'),o.ExecutionEngineVersion,o.BrowserFamily,o.ProfileId,o.InstallationId,o.SessionId," + ExclusionColumns + " FROM TransferOperations o JOIN ResourceItems r ON r.Id=o.ResourceItemId JOIN BatchJobs b ON b.Id=o.BatchJobId LEFT JOIN BatchCreationReceipts receipt ON receipt.BatchJobId=b.Id WHERE o.Id=$id;");
         Add(command, "$id", Id(operationId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
@@ -1535,7 +1553,8 @@ public sealed class SqliteTransferSchedulingStore :
         {
             return new OperationExecutionSnapshot(
                 Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)),
-                new ShareReference(reader.GetString(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4)),
+                new ShareReference(reader.GetString(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4))
+                    { Filter = ReadApproval(reader, 19), RequireTransferReceiptIds = reader.GetInt64(21) != 0 },
                 new RemotePath(reader.GetString(5)), reader.IsDBNull(6) ? null : reader.GetString(6),
                 Enum.Parse<DuplicatePolicy>(reader.GetString(7)), reader.GetString(8), reader.GetInt64(9) != 0,
                 attemptCount, string.Equals(reader.GetString(11), "PreparingToSubmit", StringComparison.Ordinal),

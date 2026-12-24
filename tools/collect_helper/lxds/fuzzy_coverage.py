@@ -13,8 +13,14 @@ class FuzzyCoverage:
         self.words = words
         self.rounds = recent_rounds
         self.max_days = max_days
-        self.groups = {word: list(dict.fromkeys([word] + DOMAIN_EXTRA_KEYWORDS.get(word, [])))
-                       for word in words}
+        # 用户明确输入的词只能归给自己，多个领域共有的扩展词也只分配一次。
+        self.groups = {word: [word] for word in words}
+        assigned = set(words)
+        for word in words:
+            for term in DOMAIN_EXTRA_KEYWORDS.get(word, []):
+                if term not in assigned:
+                    self.groups[word].append(term)
+                    assigned.add(term)
         self.covered = set(worker._item_keywords.values()).intersection(words)
         self.idle = self.abnormal = 0
 

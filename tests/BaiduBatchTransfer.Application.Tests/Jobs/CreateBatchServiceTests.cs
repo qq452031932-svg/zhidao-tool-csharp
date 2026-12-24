@@ -1,4 +1,5 @@
 using BaiduBatchTransfer.Application.Jobs;
+using BaiduBatchTransfer.Application.Scheduling;
 using BaiduBatchTransfer.Core.Abstractions;
 using BaiduBatchTransfer.Core.Domain;
 using BaiduBatchTransfer.Infrastructure.Database;
@@ -8,6 +9,94 @@ namespace BaiduBatchTransfer.Application.Tests.Jobs;
 
 public sealed class CreateBatchServiceTests
 {
+    [Fact]
+    public async Task AdInsertion_BindsSelectedAccountAndRetainsConfirmedSnapshot()
+    {
+        await using var db = await BatchTestDatabase.CreateAsync();
+        var sessionId = Guid.NewGuid();
+        var accountId = Guid.NewGuid();
+        var row = BatchTestData.ReadyRow(sessionId, 1);
+        await db.SeedAsync([BatchTestData.Account(accountId, "one")],
+            BatchTestData.ReadySession(sessionId, 1, 1), [row],
+            payloads: [new StagedImportRowPayloadRecord(row.Id, "s", "t", row.ShareUrl, "[]")]);
+        var plan = new PromotionPlan(accountId, 0, 1, true, [new(new("5", "/素材/说明.txt", false), "", "")], Guid.NewGuid());
+        BatchDraft MakeDraft(PromotionPlan selected) => new BatchDraft(Guid.NewGuid(), sessionId, "Insert", TransferMode.Distribution,
+            QuotaBasis.TaskCount, ShortagePolicy.ProportionalReduction,
+            [new BatchAccountDraft(accountId, 0, "/first", 1, 0, BatchAccountSelectionDecision.Selected, shareEnabled: true)],
+            "/target", "None", DuplicatePolicy.Rename, "Immediate", 1, false,
+            existingSharePolicy: "Regenerate", resultDirectory: Path.Combine(Path.GetTempPath(), "direct-results"),
+            directBackground: true) { Promotions = [selected] };
+        var draft = MakeDraft(plan);
+        var service = Service(db, long.MaxValue);
+        await Assert.ThrowsAsync<BatchDraftValidationException>(() =>
+            service.PreviewAsync(MakeDraft(plan with { AccountId = Guid.NewGuid() })));
+        var preview = await service.PreviewAsync(draft);
+        await service.ConfirmAsync(draft, preview.ConfirmationToken);
+        await using var connection = await db.ConnectionFactory.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT json_extract(ConfirmationSummaryJson,'$.Promotions[0]') FROM BatchCreationReceipts;";
+        var snapshot = System.Text.Json.JsonSerializer.Deserialize<PromotionPlan>((string)(await command.ExecuteScalarAsync())!);
+        Assert.Equal(plan.Seed, snapshot!.Seed);
+        Assert.Equal(plan.Assets[0], Assert.Single(snapshot.Assets));
+
+        var store = new SqliteTransferSchedulingStore(db.ConnectionFactory);
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(draft.BatchJobId, await store.TryActivateNextBatchAsync(now));
+        var work = await store.TryReserveNextAsync(draft.BatchJobId, now, now.AddMinutes(5));
+        Assert.NotNull(work);
+        var id = work.OperationId;
+        var loaded = await store.LoadOperationAsync(id);
+        Assert.True(loaded!.Share.RequireTransferReceiptIds);
+        await store.MarkPreparingAsync(id, now, expectedAttemptCount: loaded.AttemptCount);
+        Assert.True((await store.PersistAsync(new SubmissionBoundaryPersistence(
+            new SubmissionBoundaryCommand(id, accountId, "{\"operation\":\"test\"}", now.AddMinutes(5), 1),
+            now.ToString("yyyy-MM-dd"), now))).Accepted);
+        await store.CompleteSucceededWithEvidenceAsync(id, "request",
+            new RemoteItemIdentitySet([new("remote-1", "课程")]), now, expectedAttemptCount: 1);
+        command.CommandText = "SELECT Id FROM ShareOperations;";
+        var shareId = Guid.Parse((string)(await command.ExecuteScalarAsync())!);
+        var share = await new SqliteShareSchedulingStore(db.ConnectionFactory).LoadAsync(shareId);
+        Assert.Equal("/first", share!.PromotionTarget);
+        Assert.Equal(plan.Seed, share.Promotion!.Seed);
+        Assert.Equal(plan.Assets[0], Assert.Single(share.Promotion.Assets));
+    }
+
+    [Fact]
+    public async Task FileExclusion_OmitsFullyExcludedResourcesAndRestoresApprovalFromReceipt()
+    {
+        await using var db = await BatchTestDatabase.CreateAsync();
+        var sessionId = Guid.NewGuid();
+        var accountId = Guid.NewGuid();
+        var rows = Enumerable.Range(1, 2).Select(n => BatchTestData.ReadyRow(sessionId, n)).ToArray();
+        await db.SeedAsync([BatchTestData.Account(accountId, "one")],
+            BatchTestData.ReadySession(sessionId, 2, 2), rows,
+            payloads: rows.Select((r, i) => new StagedImportRowPayloadRecord(r.Id, "s" + i, "t" + i, r.ShareUrl, "[]")));
+        var rules = new FileExclusionRules(Extensions: "url", Protected: "解压密码");
+        var hash = new string('b', 64);
+        var draft = new BatchDraft(Guid.NewGuid(), sessionId, "File exclusion", TransferMode.Distribution,
+            QuotaBasis.TaskCount, ShortagePolicy.ProportionalReduction,
+            [new BatchAccountDraft(accountId, 0, "/first", 1, 0, BatchAccountSelectionDecision.Selected, shareEnabled: true)],
+            "/target", "None", DuplicatePolicy.Rename, "Immediate", 1, false,
+            existingSharePolicy: "Regenerate", resultDirectory: Path.Combine(Path.GetTempPath(), "direct-results"),
+            directBackground: true)
+        {
+            Exclusions = new(rules, System.Collections.Immutable.ImmutableSortedDictionary.Create<string,string>(StringComparer.Ordinal)
+                .Add(rows[0].NormalizedShareId!, "").Add(rows[1].NormalizedShareId!, hash))
+        };
+        var service = Service(db, long.MaxValue);
+        var preview = await service.PreviewAsync(draft);
+        Assert.Equal(1, preview.OperationCount);
+        Assert.Equal(1, preview.ShareCount);
+        await service.ConfirmAsync(draft, preview.ConfirmationToken);
+        await using var connection = await db.ConnectionFactory.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Id FROM TransferOperations;";
+        var operation = Guid.Parse((string)(await command.ExecuteScalarAsync())!);
+        var loaded = await new SqliteTransferSchedulingStore(db.ConnectionFactory).LoadOperationAsync(operation);
+        Assert.Equal(rows[1].NormalizedShareId, loaded!.Share.StableShareId);
+        Assert.Equal(new FileApproval(rules, hash), loaded.Share.Filter);
+    }
+
     [Fact]
     public async Task DirectBackgroundReplicationAcrossTwoAccountsPersistsExactActiveTransferShareGraph()
     {

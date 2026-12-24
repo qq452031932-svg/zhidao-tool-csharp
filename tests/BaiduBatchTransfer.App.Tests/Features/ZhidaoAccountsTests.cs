@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using BaiduBatchTransfer.App.Features.Collect;
 using BaiduBatchTransfer.App.Services;
@@ -153,6 +155,97 @@ public sealed class ZhidaoAccountsTests : IDisposable
     }
 
     [Fact]
+    public async Task PasteWithNumericPrefixAndPlaceholdersPreservesCookieAndChecksBothRows()
+    {
+        var store = new MemoryStore(Stored(1));
+        var validator = new ScriptedValidator();
+        var original = Cookie(2) + " EXTRA=abc:FG=1; EXTRA_ALT=a%3Db; FLAG=1;";
+        var list = new ZhidaoAccountListViewModel(store, validator, new ScriptedDialogs(true),
+            readClipboard: () => $"00000000000----000000----sample----sample----{original}",
+            validationDelay: _ => Task.CompletedTask);
+        await list.PasteCommand.ExecuteAsync(null);
+        Assert.Equal(2, store.Saved.Count);
+        Assert.Equal("sample", store.Saved[1].Remark);
+        Assert.Equal(original.TrimEnd(';'), store.Saved[1].Cookie);
+        await list.ValidateCommand.ExecuteAsync(null);
+        Assert.Equal(["fakebduss0001xyz", "fakebduss0002xyz"], validator.Checked);
+    }
+
+    [Theory]
+    [InlineData(403, "待复核", "业务码 403", 1)]
+    [InlineData(-1, "待复核", "业务码 -1", 1)]
+    [InlineData(401, "待复核", "业务码 401", 1)]
+    [InlineData(200, "已失效", "接口明确未登录", 1)]
+    [InlineData(100005, "已失效", "官网未登录", 2)]
+    public async Task ValidationLogsOnlySafeReasonsAndSkipsUnresolvedRejections(
+        int code, string state, string reason, int calls)
+    {
+        var store = new MemoryStore(Stored(1) with { Remark = "private-label" });
+        using var handler = new OfflineResponseHandler(code);
+        using var http = new HttpClient(handler);
+        var log = new RecordingRunLog();
+        var list = new ZhidaoAccountListViewModel(store, new ZhidaoCookieValidator(http), runLog: log);
+        await list.ValidateCommand.ExecuteAsync(null);
+        Assert.Equal(calls, handler.Calls);
+        Assert.Equal(state, list.Accounts[0].StateText);
+        Assert.Contains(state + " 1", list.Message);
+        Assert.Contains(reason, list.Accounts[0].StateDetail);
+        Assert.Contains(log.Lines, line => line.Contains(reason) && line.Contains($"业务码 {code}"));
+        Assert.DoesNotContain(log.Lines, line => line.Contains("private-") || line.Contains("fakebduss"));
+        var reopened = new ZhidaoAccountListViewModel(store, new ScriptedValidator());
+        Assert.Equal(state, reopened.Accounts[0].StateText);
+        Assert.Empty(reopened.AccountsForCollecting(out var expired, out var review));
+        Assert.Equal(state == "已失效" ? (1, 0) : (0, 1), (expired, review));
+    }
+
+    [Fact]
+    public void LegacyExpiryWithoutEvidenceIsNotConclusive()
+    {
+        var saved = Stored(1) with { State = ZhidaoAccountState.Expired,
+            StateDetail = "Cookie 已失效或未登录，请登录百度知道后重新复制 Cookie。", CheckedAt = DateTimeOffset.Now };
+        var list = new ZhidaoAccountListViewModel(new MemoryStore(saved), new ScriptedValidator());
+        Assert.Equal("待复核", list.Accounts[0].StateText);
+        Assert.Contains("旧版", list.Accounts[0].StateDetail);
+        Assert.Empty(list.AccountsForCollecting(out _, out _));
+    }
+
+    [Fact]
+    public async Task CancelledReviewPreservesPreviousDecisionAndTimestamp()
+    {
+        var previous = Stored(1) with { State = ZhidaoAccountState.Expired, StateDetail = "官网未登录", CheckedAt = DateTimeOffset.Now };
+        var store = new MemoryStore(previous);
+        var validator = new CancellingValidator();
+        var list = new ZhidaoAccountListViewModel(store, validator);
+        validator.Cancel = list.CancelWork;
+        await list.ValidateCommand.ExecuteAsync(null);
+        Assert.Equal(previous, Assert.Single(store.Saved));
+        Assert.Contains("中断", list.Message);
+    }
+
+    private sealed class CancellingValidator : IZhidaoCookieValidator
+    {
+        public Action Cancel { get; set; } = null!;
+        public Task<ZhidaoCookieValidationResult> ValidateAsync(string cookie, CancellationToken cancellationToken)
+        {
+            Cancel();
+            return Task.FromCanceled<ZhidaoCookieValidationResult>(cancellationToken);
+        }
+    }
+
+    private sealed class OfflineResponseHandler(int code) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            var body = Calls == 1
+                ? JsonSerializer.Serialize(new { code, msg = "private-response", data = new { isLogin = code != 200 } })
+                : "F.context('user', {\"isLogin\":\"\",\"name\":\"\",\"id\":\"\"});";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    [Fact]
     public async Task CancelledPreviewImportsNothing()
     {
         var store = new MemoryStore();
@@ -193,7 +286,8 @@ public sealed class ZhidaoAccountsTests : IDisposable
         Assert.Equal(ZhidaoAccountState.Expired, store.Saved.Single(account => account.Remark == "账号2").State);
         Assert.DoesNotContain(log.Lines, line => line.Contains("fakebduss"));
 
-        var forCollecting = list.AccountsForCollecting(out var skipped);
+        var forCollecting = list.AccountsForCollecting(out var skipped, out var review);
+        Assert.Equal(0, review);
         Assert.Equal(1, skipped);
         Assert.Equal(["账号1", "账号3", "账号4"], forCollecting.Select(row => row.Remark));
     }
@@ -294,9 +388,19 @@ public sealed class ZhidaoAccountsTests : IDisposable
         Assert.Contains("都已失效", model.StatusMessage);
         Assert.Equal(0, session.ConnectCount);
 
+        var disabled = new CollectViewModel(session, action => action(),
+            accountList: new ZhidaoAccountListViewModel(new MemoryStore(Stored(2) with { Enabled = false }), new ScriptedValidator()));
+        disabled.KeywordText = "练习册";
+        await disabled.StartCommand.ExecuteAsync(null);
+        Assert.Contains("勾选", disabled.StatusMessage);
+        Assert.Equal(0, session.ConnectCount);
+
         var empty = new CollectViewModel(session, action => action(),
             accountList: new ZhidaoAccountListViewModel(new MemoryStore(), new ScriptedValidator()));
         empty.KeywordText = "云边有个小卖部";
+        await empty.StartCommand.ExecuteAsync(null);
+        Assert.Contains("请先导入知道账号", empty.StatusMessage);
+        empty.IsPreciseMode = false;
         await empty.StartCommand.ExecuteAsync(null);
         Assert.Contains("请先导入知道账号", empty.StatusMessage);
         Assert.Equal(0, session.ConnectCount);

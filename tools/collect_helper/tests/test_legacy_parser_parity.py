@@ -172,7 +172,8 @@ class LegacyCollectionLinkParityTests(unittest.TestCase):
         self.assertTrue(callable(getattr(parser, "collect_link_key", None)), "collection share-ID API is missing")
         self.assertEqual("1abcdefghijk", parser.collect_link_key(LINK + "?pwd=abcd"))
         self.assertEqual("1abcdefghijk", parser.collect_link_key(LINK.replace("https:", "http:")))
-        self.assertEqual([{"link": LINK, "pwd": ""}], self.entries(LINK + " " + LINK.replace("https:", "http:") + "?pwd=abcd"))
+        # 保留首条 HTTPS 地址，同时从后续同一分享补齐缺失的提取码。
+        self.assertEqual([{"link": LINK, "pwd": "abcd"}], self.entries(LINK + " " + LINK.replace("https:", "http:") + "?pwd=abcd"))
 
     def test_collection_pwd_stays_separate_and_nearest_code_wins(self):
         self.assertEqual([{"link": LINK, "pwd": "new2"}],

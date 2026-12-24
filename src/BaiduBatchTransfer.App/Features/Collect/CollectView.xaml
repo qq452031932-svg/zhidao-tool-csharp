@@ -145,14 +145,14 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="BDUSS" Binding="{Binding MaskedCookie}" Width="92">
+                            <DataGridTextColumn Header="BDUSS" Binding="{Binding MaskedCookie}" Width="124">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="ToolTip" Value="{Binding CookieDetail}" />
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="状态" Binding="{Binding StateText}" Width="72">
+                            <DataGridTextColumn Header="状态" Binding="{Binding StateText}" Width="124">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="ToolTip" Value="{Binding StateDetail}" />
@@ -251,7 +251,7 @@
                         <Run Text="条" />
                     </TextBlock>
                     <ProgressBar Height="6" Margin="14,0,0,0" VerticalAlignment="Center"
-                                 Minimum="0" Maximum="{Binding TargetTotal}"
+                                 Minimum="0" Maximum="{Binding ProgressMaximum, Mode=OneWay}"
                                  Value="{Binding FoundCount, Mode=OneWay}" />
                 </DockPanel>
 

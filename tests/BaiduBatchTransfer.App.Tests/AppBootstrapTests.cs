@@ -114,8 +114,18 @@ public sealed class AppBootstrapTests : IDisposable
     {
         Assert.True(await RunStaAsync(async () =>
         {
-            var application = new App(new RecordingUpdateRuntime(UpdateSnapshot(ApplicationUpdateStatus.Idle)));
-            application.InitializeComponent();
+            // 这里只需要界面资源。启动真正的 App 会在同一个 Dispatcher 上另跑一次
+            // OnStartup，打开默认用户目录并可能在第二个测试场景前关闭应用。
+            var application = new System.Windows.Application();
+            application.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            {
+                Source = new Uri("/知道综合工具;component/Styles/SuperPanTheme.xaml", UriKind.Relative)
+            });
+            application.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            {
+                Source = new Uri("/知道综合工具;component/Styles/ProductBranding.xaml", UriKind.Relative)
+            });
+            application.Resources["BooleanToVisibilityConverter"] = new System.Windows.Controls.BooleanToVisibilityConverter();
             application.ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown;
             try
             {
@@ -134,6 +144,11 @@ public sealed class AppBootstrapTests : IDisposable
             var hostStartCalls = 0;
             using var host = AppBootstrap.CreateHost(Path.Combine(root, name), services =>
             {
+                // 测试用独立数据库和独立的单实例锁，避免和正在试用的桌面程序互相阻塞。
+                services.RemoveAll<ISingleInstanceGuard>();
+                services.AddSingleton<ISingleInstanceGuard>(_ =>
+                    new BaiduBatchTransfer.Infrastructure.SystemIntegration.WindowsMutexSingleInstanceGuard(
+                        $@"Local\BaiduBatchTransfer.ShellTest.{Guid.NewGuid():N}"));
                 services.RemoveAll<ILicenseAuthorizationGate>();
                 services.AddSingleton<ILicenseAuthorizationGate>(new RejectingStartupLicenseGate());
                 services.RemoveAll<IInterruptedOperationRecoveryStore>();
@@ -164,10 +179,19 @@ public sealed class AppBootstrapTests : IDisposable
             });
 
             Assert.False(result.LicenseAuthorized);
-            Assert.True(result.LocalUiMayOpen);
+            Assert.True(result.LocalUiMayOpen, result.StatusMessage);
             Assert.Equal(1, hostStartCalls);
             var shell = await host.Services.GetRequiredService<IAppShellFactory>().CreateAsync();
-            try { Assert.NotNull(shell.DataContext); }
+            try
+            {
+                var model = Assert.IsType<MainWindowViewModel>(shell.DataContext);
+                Assert.IsType<BaiduBatchTransfer.App.Features.Home.HomeWorkspaceView>(model.CurrentContent);
+                Assert.Equal("工作台", model.CurrentWorkspaceTitle);
+                model.ShowSettingsCommand.Execute(null);
+                Assert.IsType<BaiduBatchTransfer.App.Features.Settings.SettingsView>(model.CurrentContent);
+                model.ShowHomeCommand.Execute(null);
+                Assert.Equal("工作台", model.CurrentWorkspaceTitle);
+            }
             finally { shell.Close(); }
             Assert.True((await host.Services.GetRequiredService<DatabaseIntegrityService>().CheckAsync()).IsHealthy);
         }
@@ -1190,12 +1214,13 @@ public sealed class AppBootstrapTests : IDisposable
 
         Assert.Contains("var transferWorkspace = new TransferWorkspaceView(transferViewModel)", bootstrap);
         Assert.Contains("var shareWorkspace = new ShareWorkspaceView(shareViewModel)", bootstrap);
-        Assert.Contains("homeWorkspace = new HomeWorkspaceView(new HomeWorkspaceViewModel())", bootstrap);
+        Assert.Contains("var homeWorkspace = new HomeWorkspaceView(new HomeWorkspaceViewModel(", bootstrap);
+        Assert.Contains("collectViewModel, runPanelViewModel, journal, jobResultsWorkflow", bootstrap);
         Assert.Contains("var shareAnalyticsViewModel = new ShareAnalyticsViewModel(", bootstrap);
-        Assert.Contains("var shareDataWorkspace = new ShareAnalyticsView(shareAnalyticsViewModel)", bootstrap);
-        Assert.Contains("var adInsertionWorkspace = new DeferredWorkspaceView(", bootstrap);
-        Assert.Contains("var fileExclusionWorkspace = new DeferredWorkspaceView(", bootstrap);
-        Assert.Contains("var statisticsWorkspace = new DeferredWorkspaceView(", bootstrap);
+        Assert.DoesNotContain("var shareDataWorkspace =", bootstrap);
+        Assert.Contains("var adInsertionWorkspace = new AdInsertionView(advertising)", bootstrap);
+        Assert.Contains("var fileExclusionWorkspace = new FileExclusionView(filterSettings)", bootstrap);
+        Assert.Contains("var statisticsWorkspace = new StatisticsView(statistics, resultSaveDialog, shareAnalyticsViewModel)", bootstrap);
         Assert.Contains("var settingsViewModel = new SettingsViewModel(", bootstrap);
         Assert.Contains("var settingsWorkspace = new SettingsView(settingsViewModel);", bootstrap);
         // 关掉激活窗之后还能再激活，靠的是设置中心这个入口；它的接线没有任何
@@ -1209,7 +1234,6 @@ public sealed class AppBootstrapTests : IDisposable
         Assert.Contains(
             "mainViewModel = new MainWindowViewModel(\n" +
             "            homeWorkspace,\n" +
-            "            shareDataWorkspace,\n" +
             "            transferWorkspace,\n" +
             "            adInsertionWorkspace,\n" +
             "            fileExclusionWorkspace,\n" +

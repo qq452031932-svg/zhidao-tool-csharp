@@ -177,10 +177,12 @@ public sealed class ZhidaoCookieValidatorTests
     [Theory]
     [InlineData("{\"code\":200,\"data\":{\"hasPermission\":true}}", true, false)]
     [InlineData("{\"code\":200,\"data\":{\"hasPermission\":false}}", true, false)]
-    [InlineData("{\"code\":401}", false, true)]
-    [InlineData("{\"code\":403}", false, true)]
-    [InlineData("{\"code\":-1}", false, true)]
-    public async Task ConclusiveBulkResultsDoNotRequestHomepage(string body, bool valid, bool expired)
+    [InlineData("{\"code\":200,\"data\":{\"isLogin\":false}}", false, true)]
+    [InlineData("{\"code\":401}", false, false)]
+    [InlineData("{\"code\":403}", false, false)]
+    [InlineData("{\"code\":-1}", false, false)]
+    [InlineData("{\"data\":{\"code\":\"403\"}}", false, false)]
+    public async Task BusinessErrorsAloneCannotProveLogoutOrTriggerMoreRequests(string body, bool valid, bool expired)
     {
         var calls = 0;
         using var client = new HttpClient(new Handler((request, _) =>
@@ -194,6 +196,26 @@ public sealed class ZhidaoCookieValidatorTests
 
         Assert.Equal(valid, result.IsValid);
         Assert.Equal(expired, result.DefinitelyExpired);
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task HttpRejectionStopsAndRequiresReview(HttpStatusCode status)
+    {
+        var calls = 0;
+        using var client = new HttpClient(new Handler((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent("private-response") });
+        }));
+        var result = await new ZhidaoCookieValidator(client).ValidateAsync("BDUSS=test", CancellationToken.None);
+        Assert.False(result.IsValid);
+        Assert.False(result.DefinitelyExpired);
+        Assert.Contains($"HTTP {(int)status}", result.Message);
+        Assert.DoesNotContain("private-response", result.ToString());
         Assert.Equal(1, calls);
     }
 

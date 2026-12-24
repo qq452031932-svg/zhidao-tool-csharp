@@ -277,6 +277,7 @@ public enum ZhidaoAccountState
     Valid,
     Expired,
     Unconfirmed,
+    NeedsReview,
 }
 
 public sealed record StoredZhidaoAccount(
@@ -374,6 +375,13 @@ public sealed class ZhidaoAccountRow : ObservableObject
         isEnabled = stored.Enabled;
         state = stored.State;
         stateDetail = stored.StateDetail;
+        // 旧版把拒绝访问和明确未登录保存成同一句话，不能事后推断具体原因。
+        if (state == ZhidaoAccountState.Expired &&
+            stateDetail == "Cookie 已失效或未登录，请登录百度知道后重新复制 Cookie。")
+        {
+            state = ZhidaoAccountState.NeedsReview;
+            stateDetail = "旧版未记录判定依据，无法确认是否掉线。复核前会跳过此账号。";
+        }
         checkedAt = stored.CheckedAt;
         this.changed = changed;
     }
@@ -402,6 +410,7 @@ public sealed class ZhidaoAccountRow : ObservableObject
         ZhidaoAccountState.Checking => "验证中",
         ZhidaoAccountState.Valid => "可用",
         ZhidaoAccountState.Expired => "已失效",
+        ZhidaoAccountState.NeedsReview => "待复核",
         ZhidaoAccountState.Unconfirmed => "暂时无法验证",
         _ => "未验证",
     };
@@ -500,7 +509,9 @@ public sealed class ZhidaoAccountListViewModel : ObservableObject
         : $"勾选 {Accounts.Count(row => row.IsEnabled)} / 共 {Accounts.Count} 个，" +
           $"可用 {Accounts.Count(row => row.State == ZhidaoAccountState.Valid)}" +
           (Accounts.Any(row => row.State == ZhidaoAccountState.Expired)
-              ? $"，已失效 {Accounts.Count(row => row.State == ZhidaoAccountState.Expired)}" : string.Empty);
+              ? $"，已失效 {Accounts.Count(row => row.State == ZhidaoAccountState.Expired)}" : string.Empty) +
+          (Accounts.Any(row => row.State == ZhidaoAccountState.NeedsReview)
+              ? $"，待复核 {Accounts.Count(row => row.State == ZhidaoAccountState.NeedsReview)}" : string.Empty);
 
     public int CheckedCount => Accounts.Count(row => row.IsEnabled);
 
@@ -547,12 +558,13 @@ public sealed class ZhidaoAccountListViewModel : ObservableObject
         Refresh();
     }
 
-    /// <summary>本次采集用的账号：勾选且没被明确判为失效的。</summary>
-    public IReadOnlyList<ZhidaoAccountRow> AccountsForCollecting(out int skippedExpired)
+    /// <summary>拒绝访问时保留原有跳过行为，不能把待复核的账号当成可用。</summary>
+    public IReadOnlyList<ZhidaoAccountRow> AccountsForCollecting(out int skippedExpired, out int skippedReview)
     {
         var enabled = Accounts.Where(row => row.IsEnabled).ToArray();
         skippedExpired = enabled.Count(row => row.State == ZhidaoAccountState.Expired);
-        return enabled.Where(row => row.State != ZhidaoAccountState.Expired).ToArray();
+        skippedReview = enabled.Count(row => row.State == ZhidaoAccountState.NeedsReview);
+        return enabled.Where(row => row.State is not (ZhidaoAccountState.Expired or ZhidaoAccountState.NeedsReview)).ToArray();
     }
 
     public void CancelWork() => validationLifetime?.Cancel();
@@ -635,23 +647,34 @@ public sealed class ZhidaoAccountListViewModel : ObservableObject
                     try { await validationDelay(cancellation.Token); }
                     catch (OperationCanceledException) { break; }
                 }
-                Message = $"正在验证 {done + 1}/{rows.Length}：{row.Remark}…";
+                var rowNumber = Accounts.IndexOf(row) + 1;
+                Message = $"正在验证 {done + 1}/{rows.Length}（第 {rowNumber} 行）…";
+                var previous = row.ToStored();
                 row.MarkChecking();
                 ZhidaoCookieValidationResult result;
-                try { result = await validator.ValidateAsync(row.Cookie, cancellation.Token); }
+                try
+                {
+                    result = await validator.ValidateAsync(row.Cookie, cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
                 {
-                    row.Apply(ZhidaoAccountState.Unverified, "验证被中断。", null);
+                    row.Apply(previous.State, previous.StateDetail, previous.CheckedAt);
                     break;
                 }
                 catch (Exception error)
                 {
                     result = new(false, $"验证出错（{error.GetType().Name}），未能确认登录状态。");
                 }
-                var state = result.IsValid ? ZhidaoAccountState.Valid
+                var state = result.NeedsReview ? ZhidaoAccountState.NeedsReview
+                    : result.IsValid ? ZhidaoAccountState.Valid
                     : result.DefinitelyExpired ? ZhidaoAccountState.Expired : ZhidaoAccountState.Unconfirmed;
+                if (state == ZhidaoAccountState.Unconfirmed &&
+                    previous.State is ZhidaoAccountState.NeedsReview or ZhidaoAccountState.Expired)
+                    state = ZhidaoAccountState.NeedsReview;
                 row.Apply(state, result.Message, DateTimeOffset.Now);
-                runLog?.Write(RunLogSource, $"知道账号「{row.Remark}」验证：{row.StateText}");
+                var evidence = result.Diagnostic.Length == 0 ? "" : $"（{result.Diagnostic}）";
+                runLog?.Write(RunLogSource, $"知道账号第 {rowNumber} 行验证：{row.StateText}{evidence}");
                 done++;
             }
         }
@@ -662,11 +685,18 @@ public sealed class ZhidaoAccountListViewModel : ObservableObject
             TrySave();
             NotifySummary();
         }
+        if (done < rows.Length)
+        {
+            Message = $"验证中断，已完成 {done}/{rows.Length} 个。未完成的账号保留原状态。";
+            return;
+        }
         Message = $"验证完成 {done}/{rows.Length} 个：" +
             $"可用 {rows.Count(row => row.State == ZhidaoAccountState.Valid)}，" +
             $"已失效 {rows.Count(row => row.State == ZhidaoAccountState.Expired)}，" +
+            $"待复核 {rows.Count(row => row.State == ZhidaoAccountState.NeedsReview)}，" +
             $"暂时无法验证 {rows.Count(row => row.State == ZhidaoAccountState.Unconfirmed)}。" +
-            (rows.Any(row => row.State == ZhidaoAccountState.Expired) ? "已失效的账号开始采集时会自动跳过。" : string.Empty);
+            (rows.Any(row => row.State is ZhidaoAccountState.Expired or ZhidaoAccountState.NeedsReview)
+                ? "采集会跳过已失效和待复核的账号。" : string.Empty);
     }
 
     private async Task DeleteCheckedAsync()

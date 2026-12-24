@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using BaiduBatchTransfer.App.Features.Statistics;
 using BaiduBatchTransfer.App.Features.ShareAnalytics;
 using BaiduBatchTransfer.App.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,9 +21,20 @@ public sealed class CollectedRow(int ordinal, string name, string link, string p
 
     public int Ordinal { get; } = ordinal;
     public string Name { get; } = name;
-    public string Link { get; } = link;
-    public string Pwd { get; } = pwd;
+    public string Link { get; private set; } = link;
+    public string Pwd { get; private set; } = pwd;
+    internal IReadOnlyList<CollectBackup> Backups { get; set; } = [];
+
+    internal void UseBackup(CollectBackup chosen)
+    {
+        Link = chosen.Link;
+        Pwd = chosen.Pwd;
+        Backups = Backups.Where(b => b != chosen).ToArray();
+        OnPropertyChanged(nameof(Link));
+        OnPropertyChanged(nameof(Pwd));
+    }
     public string Source { get; } = source;
+    public string Keyword { get; init; } = "";
 
     public CollectLinkStatus LinkStatus
     {
@@ -113,6 +125,21 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
     private string resultActionMessage = string.Empty;
     private readonly ICollectPauseStore? pauseStore;
     // 本轮任务的参数；暂停后据此续采，而不是读取可能已被改动的输入框。
+    internal StatisticsJournal? Statistics { get; set; }
+    private CollectOutcome? statisticsOutcome;
+    private DateTimeOffset? statisticsFinishedAt;
+    internal CollectPausedTask? CurrentTask => currentTask;
+    internal event Action? SummarySaved;
+    private void SaveStatistics()
+    {
+        if (Statistics is not null && currentTask is { } task && statisticsOutcome is { } outcome)
+        {
+            Statistics.SaveCollection(task.StatisticsId, CollectionSummary.Capture(task, Resources, outcome)
+                with { FinishedAt = statisticsFinishedAt });
+            SummarySaved?.Invoke();
+        }
+    }
+
     private CollectPausedTask? currentTask;
     // 可以接着采的任务。续采运行期间也保留，直到这一轮自然采完或被停止。
     private CollectPausedTask? pausedTask;
@@ -172,7 +199,7 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         ValidateCookieCommand = new AsyncRelayCommand(ValidateCookieAsync, () => !IsBusy && !IsCollecting);
         CopyLinksCommand = new AsyncRelayCommand(() => RunResultActionAsync("复制链接", rows => resultActions!.CopyLinksAsync(rows)), CanUseResults);
         ExportResultsCommand = new AsyncRelayCommand(() => RunResultActionAsync("导出结果", rows => resultActions!.ExportAsync(rows)), CanUseResults);
-        SendToTransferCommand = new AsyncRelayCommand(() => RunResultActionAsync("送入转存", rows => resultActions!.SendToTransferAsync(rows)), CanUseResults);
+        SendToTransferCommand = new AsyncRelayCommand(() => RunResultActionAsync("送入转存", rows => resultActions!.SendToTransferAsync(rows), checkBackups: true), CanUseResults);
         CheckSelectedLinksCommand = new AsyncRelayCommand(CheckSelectedLinksAsync, CanCheckLinks);
         StopLinkCheckCommand = new RelayCommand(() => linkCheckLifetime?.Cancel(), () => IsCheckingLinks);
         Resources.CollectionChanged += (_, _) =>
@@ -276,11 +303,44 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         AppendLog(message);
     }
 
+    private async Task<ShareLinkCheckResult> CheckWithBackupsAsync(CollectedRow row,
+        HashSet<string> occupied, CancellationToken token)
+    {
+        var main = await linkChecker!.CheckAsync(row.Link, row.Pwd, token);
+        token.ThrowIfCancellationRequested();
+        if (main.Status != CollectLinkStatus.Invalid || main.LooksRateLimited || row.Backups.Count == 0)
+            return main;
+
+        // 仅在分享明确失效时继续。备用来源必须有唯一的同名文件或同名目录。
+        foreach (var backup in row.Backups)
+        {
+            if (!BaiduShareLink.TryParse(backup.Link, out var id, out _) || occupied.Contains(id)) continue;
+            await linkCheckDelay(token);
+            var check = await linkChecker.CheckAsync(backup.Link, backup.Pwd, token);
+            token.ThrowIfCancellationRequested();
+            if (check.LooksRateLimited || check.Status == CollectLinkStatus.Undetermined)
+                return main with { Reason = "主链接已失效，备用链接暂无法确认，未替换。", LooksRateLimited = check.LooksRateLimited };
+            if (check.Status != CollectLinkStatus.Accessible || string.IsNullOrWhiteSpace(check.SingleItemName) ||
+                !string.Equals(check.SingleItemName.Trim(), row.Name.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            occupied.Add(id);
+            row.UseBackup(backup);
+            return check with { Reason = "原链接已失效，已切换到可访问的同名备用链接。" };
+        }
+        return main with { Reason = "原链接已失效，未找到可确认的同名备用资源。" };
+    }
+
     private async Task CheckSelectedLinksAsync()
     {
         if (!CanCheckLinks()) return;
-        // 按表格顺序取选中的行，检测期间结果只写回这些行本身。
-        var rows = Resources.Where(selectedResults.Contains).ToArray();
+        await CheckRowsAsync(Resources.Where(selectedResults.Contains).ToArray());
+    }
+
+    private async Task<bool> CheckRowsAsync(CollectedRow[] rows)
+    {
+        var wasBusy = resultActionBusy;
+        var occupied = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var current in Resources)
+            if (BaiduShareLink.TryParse(current.Link, out var id, out _)) occupied.Add(id);
         using var cancellation = new CancellationTokenSource();
         linkCheckLifetime = cancellation;
         resultActionBusy = true;
@@ -305,7 +365,7 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
                 var before = row.SnapshotStatus();
                 row.MarkChecking();
                 ShareLinkCheckResult result;
-                try { result = await linkChecker!.CheckAsync(row.Link, row.Pwd, cancellation.Token).ConfigureAwait(true); }
+                try { result = await CheckWithBackupsAsync(row, occupied, cancellation.Token).ConfigureAwait(true); }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
                 {
                     // 停止时这一条没检测完：恢复原状态，不能标成失效。
@@ -332,10 +392,11 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         {
             linkCheckLifetime = null;
             IsCheckingLinks = false;
-            resultActionBusy = false;
+            resultActionBusy = wasBusy;
             RefreshCommands();
         }
-        if (disposed) return;
+        if (disposed) return false;
+        SaveStatistics();
         var summary = $"可访问 {counts.GetValueOrDefault(CollectLinkStatus.Accessible)}，" +
             $"已失效 {counts.GetValueOrDefault(CollectLinkStatus.Invalid)}，" +
             $"提取码问题 {counts.GetValueOrDefault(CollectLinkStatus.PasswordProblem)}，" +
@@ -344,19 +405,34 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
             ? $"链接检测完成（{done} 条）：{summary}。鼠标停在「链接状态」上可看原因。"
             : $"{autoStopReason ?? "链接检测已停止。"}已检测 {done}/{rows.Length} 条：{summary}；未检测的保持原状态。";
         AppendLog(ResultActionMessage);
+        return done == rows.Length && !cancellation.IsCancellationRequested && autoStopReason is null;
     }
 
     private bool CanUseResults() => !disposed && resultActions is not null && Resources.Count > 0 &&
         !IsBusy && !IsCollecting && !resultActionBusy;
 
-    private async Task RunResultActionAsync(string operation, Func<IReadOnlyList<CollectedRow>, Task<string>> action)
+    private async Task RunResultActionAsync(string operation, Func<IReadOnlyList<CollectedRow>, Task<string>> action, bool checkBackups = false)
     {
         if (!CanUseResults()) return;
         var rows = Resources.Where(row => selectedResults.Count == 0 || selectedResults.Contains(row)).ToArray();
         resultActionBusy = true;
         ResultActionMessage = $"正在{operation} {rows.Length} 条结果…";
         RefreshCommands();
-        try { ResultActionMessage = await action(rows); }
+        try
+        {
+            if (checkBackups && linkChecker is not null)
+            {
+                var pending = rows.Where(row => row.Backups.Count > 0 &&
+                    row.LinkStatus == CollectLinkStatus.Unchecked).ToArray();
+                if (pending.Length > 0 && !await CheckRowsAsync(pending))
+                {
+                    ResultActionMessage = "检测已停止，未送入转存。";
+                    AppendLog(ResultActionMessage);
+                    return;
+                }
+            }
+            ResultActionMessage = await action(rows);
+        }
         catch (OperationCanceledException) { ResultActionMessage = $"{operation}已取消，采集结果仍保留。"; }
         catch (Exception error)
         {
@@ -487,8 +563,13 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
     public int TargetTotal
     {
         get => targetTotal;
-        private set => SetProperty(ref targetTotal, value);
+        private set
+        {
+            if (SetProperty(ref targetTotal, value)) OnPropertyChanged(nameof(ProgressMaximum));
+        }
     }
+
+    public int ProgressMaximum => Math.Max(1, TargetTotal);
 
     public ObservableCollection<CollectedRow> Resources { get; } = [];
 
@@ -551,6 +632,7 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
             AppendLog(StatusMessage);
             AppendLog($"开始采集：{(IsPreciseMode ? "精准" : "模糊")}模式，关键词 {keywords.Count} 个，目标 {TargetTotal} 条。");
             LogAccounts();
+            statisticsOutcome = null;
             currentTask = new CollectPausedTask(IsPreciseMode ? "precise" : "fuzzy", keywords,
                 IsPreciseMode ? 0 : Math.Max(1, TargetCount), 0, TargetTotal, keywordLineMode, DateTimeOffset.Now);
 
@@ -577,7 +659,7 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         task.Mode, task.Keywords, currentAccounts, Count: task.Count, Resume: resume);
 
     /// <summary>
-    /// 本次采集的账号：有账号列表时取勾选且没被明确判为失效的；列表为空时退回单个 Cookie。
+    /// 本次采集的账号：勾选后排除失效和待复核的账号；列表为空时退回单个 Cookie。
     /// 名称用备注，重名时加序号，助手日志里能分清是哪个账号。
     /// </summary>
     private IReadOnlyList<CollectAccount>? BuildAccounts(out string? problem)
@@ -585,13 +667,15 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         problem = null;
         if (AccountList is { Accounts.Count: > 0 } list)
         {
-            var rows = list.AccountsForCollecting(out var skipped);
-            skippedExpiredAccounts = skipped;
+            var rows = list.AccountsForCollecting(out skippedExpiredAccounts, out skippedReviewAccounts);
             if (rows.Count == 0)
             {
-                problem = skipped > 0
-                    ? "勾选的知道账号都已失效，请导入新的 Cookie 或重新验证。"
-                    : "请先在知道账号列表里勾选至少一个账号。";
+                problem = (skippedReviewAccounts, skippedExpiredAccounts) switch
+                {
+                    (> 0, _) => "勾选的账号中有待复核的账号，当前无可用账号。请查看验证详情。",
+                    (_, > 0) => "勾选的知道账号都已失效，请导入新的 Cookie 或重新验证。",
+                    _ => "请先在知道账号列表里勾选至少一个账号。",
+                };
                 return null;
             }
             var used = new HashSet<string>(StringComparer.Ordinal);
@@ -603,6 +687,7 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
             }).ToArray();
         }
         skippedExpiredAccounts = 0;
+        skippedReviewAccounts = 0;
         if (string.IsNullOrWhiteSpace(CookieText))
         {
             problem = AccountList is null ? "请先填入知道账号的 Cookie。" : "请先导入知道账号（导入 TXT 或粘贴导入）。";
@@ -612,12 +697,14 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
     }
 
     private int skippedExpiredAccounts;
+    private int skippedReviewAccounts;
 
     private void LogAccounts()
     {
         if (AccountList is not { Accounts.Count: > 0 }) return;
         AppendLog($"本次使用 {currentAccounts.Count} 个知道账号：{string.Join("、", currentAccounts.Select(account => account.Name))}" +
-            (skippedExpiredAccounts > 0 ? $"；跳过已失效的 {skippedExpiredAccounts} 个。" : "。"));
+            (skippedExpiredAccounts > 0 ? $"；跳过已失效的 {skippedExpiredAccounts} 个" : "") +
+            (skippedReviewAccounts > 0 ? $"；跳过待复核的 {skippedReviewAccounts} 个" : "") + "。");
     }
 
     private async Task PauseAsync()
@@ -852,6 +939,14 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         if (!IsCollecting && IsPaused)
         {
             // 暂停中没有在跑的任务，停止即放弃续采；列表里的结果照旧可用。
+            if (pausedTask is { } stopped && Statistics is not null)
+            {
+                statisticsFinishedAt = DateTimeOffset.Now;
+                Statistics.EndPausedCollection(stopped.StatisticsId, statisticsFinishedAt.Value);
+                if (statisticsOutcome is { } previous)
+                    statisticsOutcome = previous with { Paused = false, Stopped = true };
+                SummarySaved?.Invoke();
+            }
             ForgetPause();
             IsPaused = false;
             StatusMessage = $"已结束暂停的任务，共采到 {FoundCount} 条。";
@@ -896,10 +991,14 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         helper.ResourceCollected += resource => OnUi(() =>
         {
             Resources.Add(new CollectedRow(Resources.Count + 1, resource.Name, resource.Link,
-                resource.Pwd, resource.Source));
+                resource.Pwd, resource.Source) { Keyword = resource.Keyword, Backups = resource.Backups });
             FoundCount = Resources.Count;
             // 断点交还的旧结果不逐条记日志，助手会汇总报一次。
-            if (!resource.Restored) AppendLog($"已采到第 {FoundCount} 条：{resource.Name}");
+            if (!resource.Restored)
+            {
+                var note = resource.Backups.Count == 0 ? "" : $"（有 {resource.Backups.Count} 条备用链接待核对）";
+                AppendLog($"已采到第 {FoundCount} 条：{resource.Name}{note}");
+            }
         });
         helper.ProgressChanged += progress => OnUi(() =>
         {
@@ -948,6 +1047,9 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         {
             IsRiskPromptVisible = false;
             FoundCount = outcome.Found;
+            statisticsFinishedAt = DateTimeOffset.Now;
+            statisticsOutcome = outcome;
+            SaveStatistics();
             if (outcome.Paused)
             {
                 RememberPause(outcome.Found);
@@ -1010,5 +1112,6 @@ public sealed class CollectViewModel : ObservableObject, IAsyncDisposable
         lifetime = null;
         client = null;
         await session.DisposeAsync().ConfigureAwait(false);
+        if (Statistics is not null) await Statistics.FlushAsync().ConfigureAwait(false);
     }
 }

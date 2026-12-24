@@ -48,6 +48,8 @@ public sealed record ShareExecutionContext(
     BaiduShareRecord? ConfirmedExistingShare = null,
     bool AcceptanceOnly = false)
 {
+    public PromotionPlan? Promotion { get; init; }
+    public string? PromotionTarget { get; init; }
     public override string ToString() =>
         $"ShareExecutionContext {{ Selected = {Selected}, ShareEnabled = {ShareEnabled}, Decision = {ExistingShareDecision}, Identity = [REDACTED], UserContent = [REDACTED] }}";
 }

@@ -28,11 +28,11 @@ def run_probe(checkpoint):
         return CollectWorker(fetcher=fetcher, pool=OfflinePool(), **kwargs)
 
     session = main.Session(channel, worker_factory=factory)
-    session.start({
+    session.start(main.protocol.parse_start({
         "keywords": ["资源"], "count": 2, "mode": "fuzzy", "time_range": "全部",
-        "accounts": [], "detail_mode": True, "dedupe_names": True, "resume": False,
+        "accounts": [{"cookie": "offline=fixture"}], "detail_mode": True, "dedupe_names": True, "resume": False,
         "checkpoint_path": checkpoint,
-    })
+    }))
     try:
         sys.stdin.readline()
     finally:

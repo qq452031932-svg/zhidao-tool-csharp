@@ -171,6 +171,7 @@ public sealed class ValidateLicenseProductionTrust : Task
     <ApplicationDefinition Remove="App.xaml" />
     <Page Include="App.xaml" />
     <Resource Include="$(ProductBrandingPngPath)" />
+    <Resource Include="$(ProductApplicationIconPath)" />
   </ItemGroup>
 
   <ItemGroup>

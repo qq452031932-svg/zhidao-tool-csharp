@@ -346,7 +346,8 @@ public sealed class BaiduAccountShareAnalyticsClientTests
     }
 
     private static string Fixture() => File.ReadAllText(Path.Combine(
-        AppContext.BaseDirectory, "Fixtures", "ShareAnalytics", "share-page.synthetic.json"));
+        AppContext.BaseDirectory, "Fixtures", "ShareAnalytics", "share-page.synthetic.json"))
+        .Replace("{shareBase}", "https://pan.baidu.com/s/", StringComparison.Ordinal);
 
     [Fact]
     public async Task UnansweredRequestTimesOutAsTransientAfterOneRetry()

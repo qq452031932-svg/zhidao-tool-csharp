@@ -122,7 +122,10 @@ class LegacyCollectParityTests(unittest.TestCase):
 
     def test_precise_continues_past_passwordless_hit(self):
         html = question(1001,body=share(pwd='')) + question(1002,'乙书',share('1ijklmnop','b234'))
-        result = self.worker(Fetcher(lambda w,p:html)).run()
+        fetcher = Fetcher(lambda w,p:html)
+        fetcher.detail_pages['1001'] = detail(pwd='')
+        result = self.worker(fetcher).run()
+        self.assertEqual(['1001'], fetcher.details)
         self.assertEqual(['乙书'],[row['资源名称'] for row in result['items']])
 
     def test_precise_uses_real_detail_title_and_keyword_fallback(self):
@@ -172,6 +175,7 @@ class LegacyCollectParityTests(unittest.TestCase):
 
     def test_fuzzy_passwordless_hits_reset_barren_counter_but_never_complete_target(self):
         fetcher = Fetcher(lambda w,p:question(body=share(pwd=''),next_pn=p+10 if p<60 else None))
+        fetcher.detail_pages['1001'] = detail(pwd='')
         result=self.worker(fetcher,mode='fuzzy',count=1,time_range='全部').run()
         self.assertEqual(0,result['found'])
         self.assertEqual(42,result['stats']['no_pwd'])

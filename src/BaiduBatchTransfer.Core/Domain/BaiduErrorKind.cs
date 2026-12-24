@@ -13,4 +13,5 @@ public enum BaiduErrorKind
     TransientService,
     UnknownResponse,
     NotValidated,
+    FileSelectionChanged,
 }

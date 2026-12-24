@@ -1,102 +1,259 @@
-<UserControl x:Class="BaiduBatchTransfer.App.Features.Home.HomeWorkspaceView"
-             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             MinWidth="480" MinHeight="320">
+﻿<UserControl x:Class="BaiduBatchTransfer.App.Features.Home.HomeWorkspaceView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Loaded="OnLoaded" Unloaded="OnUnloaded" FontSize="14" Foreground="#172C3C">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Visible"/>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#607486"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#007B70"/>
+            <Setter Property="Padding" Value="5,3"/>
+            <Setter Property="Margin" Value="0"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#EAF7F5"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Issue" TargetType="Button" BasedOn="{StaticResource Link}">
+            <Setter Property="Foreground" Value="#203949"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Height" Value="Auto"/>
+            <Setter Property="MinHeight" Value="42"/>
+            <Setter Property="MaxHeight" Value="65"/>
+        </Style>
+        <Style x:Key="Empty" TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasTasks}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Meter" TargetType="ProgressBar">
+            <Setter Property="Height" Value="7"/>
+            <Setter Property="Margin" Value="0,9,0,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid>
+                            <Border x:Name="PART_Track" Background="#EAF0F3" CornerRadius="4"/>
+                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="4"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Geometry x:Key="CollectIcon">M4,16 A10,9 0 1 1 10,20 L3,22 Z M9,8 A3,3 0 1 1 14,10 L12,12 V13 M12,16 V16.3</Geometry>
+        <Geometry x:Key="CloudIcon">M7,19 H6 A5,5 0 0 1 5,9 A7,7 0 0 1 19,9 A5,5 0 0 1 18,19 H17 M12,9 V20 M8,16 L12,20 L16,16</Geometry>
+        <Style x:Key="Glyph" TargetType="Path">
+            <Setter Property="Width" Value="18"/><Setter Property="Height" Value="18"/>
+            <Setter Property="Stretch" Value="Uniform"/><Setter Property="StrokeThickness" Value="1.55"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/><Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/><Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="RowIcon" TargetType="Path" BasedOn="{StaticResource Glyph}">
+            <Setter Property="Data" Value="{StaticResource CloudIcon}"/><Setter Property="Stroke" Value="#3179BB"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsCollection}" Value="True">
+                    <Setter Property="Data" Value="{StaticResource CollectIcon}"/><Setter Property="Stroke" Value="#007E74"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
     <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" MinWidth="320" />
-            <ColumnDefinition Width="14" />
-            <ColumnDefinition Width="*" MinWidth="300" />
-        </Grid.ColumnDefinitions>
-
-        <!-- 软件信息 -->
-        <Border Grid.Column="0" Style="{StaticResource BorderedPanelStyle}" Padding="20">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding ProductName}" FontSize="19" FontWeight="SemiBold"
-                                   Foreground="{StaticResource BrandBrush}" VerticalAlignment="Center" />
-                        <Border Margin="9,0,0,0" Padding="7,2" VerticalAlignment="Center"
-                                Background="{StaticResource NavSelectedBrush}" CornerRadius="9">
-                            <TextBlock Text="{Binding VersionDisplay}" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{StaticResource BrandBrush}" />
-                        </Border>
-                    </StackPanel>
-                    <TextBlock Text="{Binding Tagline}" Margin="0,7,0,0" TextWrapping="Wrap"
-                               Foreground="{StaticResource MutedBrush}" />
-
-                    <ItemsControl ItemsSource="{Binding Features}" Margin="0,16,0,0">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" MinWidth="72" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"
-                                               Foreground="{StaticResource TextBrush}" VerticalAlignment="Top" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Description}" Margin="10,0,0,0"
-                                               TextWrapping="Wrap" FontSize="12"
-                                               Foreground="{StaticResource MutedBrush}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-
-                    <Border Margin="0,6,0,0" Padding="12" CornerRadius="5"
-                            Background="{StaticResource ElevatedBrush}">
-                        <TextBlock Text="{Binding ContactHint}" TextWrapping="Wrap" FontSize="12"
-                                   Foreground="{StaticResource TextBrush}" />
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-        </Border>
-
-        <!-- 更新日志 -->
-        <Border Grid.Column="2" Style="{StaticResource BorderedPanelStyle}" Padding="20">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top">
-                    <TextBlock Text="更新日志" FontSize="16" FontWeight="SemiBold"
-                               Foreground="{StaticResource BrandBrush}" />
-                    <TextBlock Text="每个版本改了什么，离线也看得到。" Margin="0,5,0,12"
-                               Foreground="{StaticResource MutedBrush}" FontSize="12" />
-                </StackPanel>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Changelog}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="0,0,6,16">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding Version, StringFormat=v{0}}"
-                                                   FontWeight="SemiBold" FontSize="13"
-                                                   Foreground="{StaticResource AccentBrush}" />
-                                        <TextBlock Text="{Binding ReleasedOn}" Margin="9,0,0,0"
-                                                   VerticalAlignment="Center" FontSize="11"
-                                                   Foreground="{StaticResource MutedBrush}" />
-                                    </StackPanel>
-                                    <ItemsControl ItemsSource="{Binding Items}" Margin="0,6,0,0">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid Margin="0,0,0,4">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="•" Foreground="{StaticResource AccentBrush}"
-                                                               VerticalAlignment="Top" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding}" Margin="7,0,0,0"
-                                                               TextWrapping="Wrap" FontSize="12"
-                                                               Foreground="{StaticResource MutedBrush}" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+        <Grid x:Name="Overview">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="0.92*" MinHeight="254" MaxHeight="360"/>
+                <RowDefinition Height="15"/>
+                <RowDefinition Height="1.08*" MinHeight="245"/>
+            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.45*"/>
+                    <ColumnDefinition Width="15"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource BorderedPanelStyle}" CornerRadius="10" Padding="21,0">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="51"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <TextBlock Text="当前任务" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="{Binding Activity}" Style="{StaticResource Hint}" HorizontalAlignment="Right"/>
+                        <StackPanel Grid.Row="1" Style="{StaticResource Empty}" Margin="0,0,0,28">
+                            <TextBlock Text="{Binding IdleText}" Foreground="#536A78" HorizontalAlignment="Center" FontSize="15" Margin="0,0,0,18"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="去知道采集" Click="Navigate" Tag="Collect" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0"/>
+                                <Button Content="去批量转存" Click="Navigate" Tag="Transfer" Style="{StaticResource SecondaryButtonStyle}" Margin="0"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <UniformGrid Grid.Row="1" Columns="1" Margin="0,0,0,8" Visibility="{Binding HasTasks, Converter={StaticResource Visible}}">
+                            <Grid Visibility="{Binding CollectActive, Converter={StaticResource Visible}}">
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,0,5">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="运行日志" Click="Navigate" Tag="CollectLog" Style="{StaticResource Link}" AutomationProperties.Name="知道采集运行日志"/>
+                                        <Button DockPanel.Dock="Right" Content="{Binding Collect.PauseButtonText}" Command="{Binding Collect.PauseResumeCommand}"
+                                                Height="31" Padding="15,3" Margin="0,0,12,0" ToolTip="{Binding Collect.StatusMessage}" ToolTipService.ShowOnDisabled="True"/>
+                                        <Border Width="35" Height="35" CornerRadius="8" Background="#E5F6F2">
+                                            <Path Style="{StaticResource Glyph}" Data="{StaticResource CollectIcon}" Stroke="#007E74"/>
+                                        </Border>
+                                        <TextBlock Text="知道采集" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,12,0"/>
+                                        <TextBlock Text="{Binding CollectionName}" Style="{StaticResource Hint}" Margin="0,0,8,0"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,9,0,0">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding CollectionStatus}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding CollectionProgress}" Foreground="#516879"/>
+                                    </DockPanel>
+                                    <ProgressBar Style="{StaticResource Meter}" Value="{Binding CollectionPercent, Mode=OneWay}" Foreground="#0EAB97" AutomationProperties.Name="知道采集进度"/>
                                 </StackPanel>
+                            </Grid>
+                            <Grid Visibility="{Binding TransferActive, Converter={StaticResource Visible}}">
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,0,5">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="查看任务" Click="OpenTransfer" Height="31" Padding="15,3"
+                                                IsEnabled="{Binding CanOpenTransfer}" Visibility="{Binding ShowTransferLink, Converter={StaticResource Visible}}"/>
+                                        <Button DockPanel.Dock="Right" Content="运行日志" Click="Navigate" Tag="TransferLog" Style="{StaticResource Link}"
+                                                Visibility="{Binding TransferSelected, Converter={StaticResource Visible}}" AutomationProperties.Name="批量转存运行日志"/>
+                                        <Button DockPanel.Dock="Right" Content="{Binding Panel.PauseResumeText}" Command="{Binding Panel.PauseResumeCommand}"
+                                                Visibility="{Binding TransferSelected, Converter={StaticResource Visible}}"
+                                                Height="31" Padding="15,3" Margin="0,0,12,0" ToolTip="{Binding Panel.StatusMessage}" ToolTipService.ShowOnDisabled="True"/>
+                                        <Border Width="35" Height="35" CornerRadius="8" Background="#E9F2FF">
+                                            <Path Style="{StaticResource Glyph}" Data="{StaticResource CloudIcon}" Stroke="#3074BD"/>
+                                        </Border>
+                                        <TextBlock Text="批量转存" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,12,0"/>
+                                        <TextBlock Text="{Binding CurrentTransfer.DisplayText}" Style="{StaticResource Hint}" Margin="0,0,8,0"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,9,0,0">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding TransferStatus}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding TransferProgress}" Foreground="#516879"/>
+                                    </DockPanel>
+                                    <ProgressBar Style="{StaticResource Meter}" Value="{Binding TransferPercent, Mode=OneWay}" Foreground="#508FD7" AutomationProperties.Name="批量转存进度"/>
+                                </StackPanel>
+                            </Grid>
+                        </UniformGrid>
+                    </Grid>
+                </Border>
+                <Border Grid.Column="2" Style="{StaticResource BorderedPanelStyle}" CornerRadius="10" Padding="19,0">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="51"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <TextBlock Text="待处理事项" Style="{StaticResource Heading}"/>
+                        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,24" Visibility="{Binding NoIssues, Converter={StaticResource Visible}}">
+                            <Border Width="42" Height="42" CornerRadius="21" Background="#E5F6F2">
+                                <Path Style="{StaticResource Glyph}" Data="M4,11 L9,16 L20,5" Stroke="#008477" StrokeThickness="2"/>
+                            </Border>
+                            <TextBlock Text="{Binding EmptyIssueText}" Margin="0,12,0,0" Foreground="#536A78" FontSize="15"/>
+                        </StackPanel>
+                        <UniformGrid Grid.Row="1" Columns="1" Margin="0,0,0,9" MaxHeight="260" Visibility="{Binding HasIssues, Converter={StaticResource Visible}}">
+                            <Button Style="{StaticResource Issue}" Tag="Accounts" Click="Issue" ToolTip="定位到知道采集里的失效账号" AutomationProperties.Name="知道账号已失效">
+                                <Button.Visibility><Binding Path="ShowExpired" Converter="{StaticResource Visible}"/></Button.Visibility>
+                                <DockPanel LastChildFill="True">
+                                    <Path DockPanel.Dock="Right" Data="M0,0 L5,5 L0,10" Stroke="#768795" StrokeThickness="1.4" VerticalAlignment="Center" Margin="13,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="个" Style="{StaticResource Hint}" Margin="5,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Expired}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border Background="#FFF0EC" Width="32" Height="32" CornerRadius="8" Margin="0,0,12,0">
+                                        <Path Style="{StaticResource Glyph}" Stroke="#C64D3E" Data="M15,7 A4,4 0 1 1 7,7 A4,4 0 1 1 15,7 M3,21 V20 A6,6 0 0 1 9,14 H12 M19,11 V16 M19,20 V20.4"/>
+                                    </Border>
+                                    <TextBlock Text="知道账号已失效" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Button>
+                            <Button Style="{StaticResource Issue}" Tag="Failed" Click="Issue" ToolTip="{Binding FailureHint}" AutomationProperties.Name="转存或分享失败">
+                                <Button.Visibility><Binding Path="ShowFailed" Converter="{StaticResource Visible}"/></Button.Visibility>
+                                <DockPanel LastChildFill="True">
+                                    <Path DockPanel.Dock="Right" Data="M0,0 L5,5 L0,10" Stroke="#768795" StrokeThickness="1.4" VerticalAlignment="Center" Margin="13,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="条" Style="{StaticResource Hint}" Margin="5,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Failed}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border Background="#FFF3DF" Width="32" Height="32" CornerRadius="8" Margin="0,0,12,0">
+                                        <Path Style="{StaticResource Glyph}" Stroke="#B0610F" Data="M21,12 A9,9 0 1 1 3,12 A9,9 0 0 1 21,12 M9,9 L15,15 M15,9 L9,15"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="转存或分享失败"/>
+                                        <TextBlock Text="{Binding FailureName}" Style="{StaticResource Hint}" FontSize="12"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Button>
+                            <Button Style="{StaticResource Issue}" Tag="Links" Click="Issue" ToolTip="定位到当前采集结果中确认失效的链接" AutomationProperties.Name="资源链接已失效">
+                                <Button.Visibility><Binding Path="ShowInvalid" Converter="{StaticResource Visible}"/></Button.Visibility>
+                                <DockPanel LastChildFill="True">
+                                    <Path DockPanel.Dock="Right" Data="M0,0 L5,5 L0,10" Stroke="#768795" StrokeThickness="1.4" VerticalAlignment="Center" Margin="13,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="条" Style="{StaticResource Hint}" Margin="5,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Invalid}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border Background="#FFF3DF" Width="32" Height="32" CornerRadius="8" Margin="0,0,12,0">
+                                        <Path Style="{StaticResource Glyph}" Stroke="#B0610F" Data="M13,5 L14,4 A4.5,4.5 0 0 1 20.5,10.5 L18.5,12.5 M11,19 L10,20 A4.5,4.5 0 0 1 3.5,13.5 L5.5,11.5 M4,4 L20,20 M9,2 V5 M22,15 H19"/>
+                                    </Border>
+                                    <TextBlock Text="资源链接已失效" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Button>
+                            <Button Style="{StaticResource Issue}" Tag="Missed" Click="Issue" ToolTip="查看最近一次采集里没有找到资源的关键词" AutomationProperties.Name="未找到资源的关键词">
+                                <Button.Visibility><Binding Path="ShowMissedCount" Converter="{StaticResource Visible}"/></Button.Visibility>
+                                <DockPanel LastChildFill="True">
+                                    <Path DockPanel.Dock="Right" Data="M0,0 L5,5 L0,10" Stroke="#768795" StrokeThickness="1.4" VerticalAlignment="Center" Margin="13,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="个" Style="{StaticResource Hint}" Margin="5,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding MissedCount}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border Background="#E9F2FF" Width="32" Height="32" CornerRadius="8" Margin="0,0,12,0">
+                                        <Path Style="{StaticResource Glyph}" Stroke="#3074BD" Data="M17,10 A7,7 0 1 1 3,10 A7,7 0 1 1 17,10 M15,15 L21,21 M7,10 H13"/>
+                                    </Border>
+                                    <TextBlock Text="未找到资源的关键词" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Button>
+                        </UniformGrid>
+                    </Grid>
+                </Border>
+            </Grid>
+            <Border Grid.Row="2" Style="{StaticResource BorderedPanelStyle}" CornerRadius="10" Padding="0,0,0,6">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="51"/><RowDefinition Height="37"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <TextBlock Text="最近任务" Style="{StaticResource Heading}" Margin="21,0,0,0"/>
+                    <TextBlock Text="{Binding HistoryHint}" Style="{StaticResource Hint}" HorizontalAlignment="Right" Margin="0,0,21,0"/>
+                    <Border Grid.Row="1" Background="#F5F8FB" BorderBrush="#E9EEF3" BorderThickness="0,1">
+                        <Grid Margin="21,0" VerticalAlignment="Center" TextElement.Foreground="#526778" TextElement.FontSize="13">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.45*"/><ColumnDefinition Width=".8*"/><ColumnDefinition Width="1.62*"/>
+                                <ColumnDefinition Width=".94*"/><ColumnDefinition Width="86"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="任务名称"/><TextBlock Text="类型" Grid.Column="1"/>
+                            <TextBlock Text="处理结果" Grid.Column="2"/><TextBlock Text="记录时间" Grid.Column="3"/>
+                            <TextBlock Text="操作" Grid.Column="4" HorizontalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Grid.Row="2" Visibility="{Binding EmptyHistory, Converter={StaticResource Visible}}"
+                               Text="采集或转存结束后，可以在这里查看结果" Style="{StaticResource Hint}" HorizontalAlignment="Center"/>
+                    <ItemsControl Grid.Row="2" ItemsSource="{Binding History}" MaxHeight="320" VerticalAlignment="Stretch">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Columns="1" Rows="5"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderThickness="0,0,0,1" BorderBrush="#E9EEF3" Padding="21,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.45*"/><ColumnDefinition Width=".8*"/><ColumnDefinition Width="1.62*"/>
+                                <ColumnDefinition Width=".94*"/><ColumnDefinition Width="86"/>
+                            </Grid.ColumnDefinitions>
+                                        <DockPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <Path Style="{StaticResource RowIcon}" Margin="0,0,9,0"/>
+                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" VerticalAlignment="Center" Foreground="#526778"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Result}" ToolTip="{Binding Result}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding TimeText}" VerticalAlignment="Center" Foreground="#526778"/>
+                                        <Button Grid.Column="4" Click="ShowRecord" Content="{Binding ActionText}" Style="{StaticResource Link}"/>
+                                    </Grid>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>

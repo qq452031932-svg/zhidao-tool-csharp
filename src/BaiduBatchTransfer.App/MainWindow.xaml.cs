@@ -21,6 +21,24 @@ public partial class MainWindow : Window
         DataContext = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
     }
 
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        if (AccountRailToggle.IsChecked == true && !AccountRail.IsMouseOver && !AccountRailToggle.IsMouseOver)
+            AccountRailToggle.IsChecked = false;
+        base.OnPreviewMouseDown(e);
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && AccountRailToggle.IsChecked == true)
+        {
+            AccountRailToggle.IsChecked = false;
+            AccountRailToggle.Focus();
+            e.Handled = true;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
     private void OnMinimizeClick(object sender, RoutedEventArgs e) =>
         SystemCommands.MinimizeWindow(this);
 
@@ -59,7 +77,7 @@ public partial class MainWindow : Window
     {
         for (var current = source; current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is Button) return true;
+            if (current is System.Windows.Controls.Primitives.ButtonBase) return true;
         }
 
         return false;

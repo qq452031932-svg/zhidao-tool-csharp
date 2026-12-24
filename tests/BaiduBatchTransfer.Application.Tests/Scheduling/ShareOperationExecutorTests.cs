@@ -9,6 +9,44 @@ public sealed partial class ShareOperationExecutorTests
     private static readonly DateTimeOffset Now = new(2026, 8, 21, 4, 0, 0, TimeSpan.Zero);
     private static readonly Guid AccountId = Guid.Parse("10000000-0000-0000-0000-000000000001");
 
+    private sealed class RejectPromotion : ITransferPromotionService
+    {
+        public int Calls;
+        public Task<bool> BeforeShareAsync(AccountSession session, PromotionPlan plan, string destination,
+            RemoteItemIdentitySet exact, CancellationToken token)
+        {
+            Calls++;
+            return Task.FromResult(false);
+        }
+    }
+
+    [Fact]
+    public async Task AdInsertion_FailurePreventsSharePreparationAndSubmission()
+    {
+        var exact = ExactItems();
+        var settings = RandomSettings();
+        var operation = new ShareOperationRecord(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), AccountId, 1,
+            "Reserved", exact.Fingerprint, settings.SettingsFingerprint, 1, null, null, "Unknown", 0,
+            Now.AddMinutes(2), null, null, null, null, Now, Now, 7);
+        settings = settings with { BatchJobId = operation.BatchJobId };
+        var store = new RecordingStore(new ShareExecutionContext(
+            operation, settings, true, true, exact, ExistingShareDecision.Regenerate)
+        {
+            Promotion = new(AccountId, 0, 0, false, [new(new("8", "/ad.txt", false), "", "")], Guid.NewGuid()),
+            PromotionTarget = "/folder"
+        });
+        var adapter = new OperationBoundRecordingAdapter(exact);
+        var promotions = new RejectPromotion();
+        var executor = new ShareOperationExecutor(adapter, new MemorySessionStore(), store, RetryPolicy.Default,
+            new RecordingDelay(), new FrozenTimeProvider(Now), promotions: promotions);
+        var result = await executor.ExecuteAsync(Lease(operation));
+        Assert.Equal(ShareExecutionDisposition.Failed, result.Disposition);
+        Assert.Equal(1, promotions.Calls);
+        Assert.Empty(adapter.Calls);
+        Assert.Empty(adapter.Requests);
+    }
+
     [Fact]
     public async Task OperationBoundTransferSharePreparesBeforeBusinessBoundaryAndUsesOneGroupedSubmit()
     {

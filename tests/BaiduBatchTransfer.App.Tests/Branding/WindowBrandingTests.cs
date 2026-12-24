@@ -7,10 +7,9 @@ namespace BaiduBatchTransfer.App.Tests.Branding;
 public sealed class WindowBrandingTests
 {
     private const string ProductIconResource = "{DynamicResource ProductWindowIcon}";
-    private const string ProductIconPackUri = "/知道综合工具;component/Assets/Branding/知道综合工具.png";
+    private const string ProductIconPackUri = "/知道综合工具;component/Assets/Branding/知道综合工具.ico";
     private static readonly XNamespace Presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-    private static readonly XNamespace PresentationOptions = "http://schemas.microsoft.com/winfx/2006/xaml/presentation/options";
 
     [Fact]
     public void AppDefinesOneFrozenCanonicalWindowIcon()
@@ -24,10 +23,53 @@ public sealed class WindowBrandingTests
             .ToArray();
 
         var resource = Assert.Single(definitions);
-        Assert.Equal(Presentation + "BitmapImage", resource.Name);
-        Assert.Equal(ProductIconPackUri, (string?)resource.Attribute("UriSource"));
-        Assert.Equal("OnLoad", (string?)resource.Attribute("CacheOption"));
-        Assert.Equal("True", (string?)resource.Attribute(PresentationOptions + "Freeze"));
+        Assert.Equal("WindowIconExtension", resource.Name.LocalName);
+        Assert.Equal(ProductIconPackUri, (string?)resource.Attribute("Source"));
+        var app = XDocument.Load(Path.Combine(appProject, "App.xaml"));
+        Assert.Contains(app.Descendants(Presentation + "ResourceDictionary"),
+            entry => (string?)entry.Attribute("Source") == "Styles/ProductBranding.xaml");
+        var shell = XDocument.Load(Path.Combine(appProject, "MainWindow.xaml"));
+        Assert.Contains(shell.Descendants(Presentation + "Image"),
+            entry => (string?)entry.Attribute("Source") == "{DynamicResource ProductAvatar}");
+    }
+
+    [Fact]
+    public async Task WindowUsesSmallEmbeddedIconAndSidebarKeepsItsHighResolutionAvatar()
+    {
+        await RunStaAsync(() =>
+        {
+            var resources = new System.Windows.ResourceDictionary
+            {
+                Source = new Uri("/知道综合工具;component/Styles/ProductBranding.xaml", UriKind.Relative)
+            };
+            var icon = Assert.IsAssignableFrom<BitmapFrame>(resources["ProductWindowIcon"]);
+            Assert.True(icon.IsFrozen);
+            Assert.IsType<PngBitmapDecoder>(icon.Decoder);
+            Assert.Equal(icon.PixelHeight, icon.PixelWidth);
+            Assert.Contains(icon.PixelWidth, new[] { 16, 24, 32, 48, 64, 128, 256 });
+            var avatar = Assert.IsType<BitmapImage>(resources["ProductAvatar"]);
+            Assert.True(avatar.IsFrozen);
+            Assert.Equal(640, avatar.PixelWidth);
+            Assert.Equal(640, avatar.PixelHeight);
+        });
+    }
+
+    [Theory]
+    [InlineData(16, 16)]
+    [InlineData(24, 24)]
+    [InlineData(32, 32)]
+    [InlineData(40, 48)]
+    [InlineData(48, 48)]
+    [InlineData(64, 64)]
+    [InlineData(80, 128)]
+    [InlineData(256, 256)]
+    public void SelectsTheNearestLargerFrameForWindowsScaling(int requested, int expected)
+    {
+        using var stream = File.OpenRead(Path.Combine(AppProjectDirectory(), "Assets", "Branding", "知道综合工具.ico"));
+        var frame = Styles.WindowIconExtension.ReadFrame(stream, requested);
+        Assert.Equal(expected, frame.PixelWidth);
+        Assert.Equal(expected, frame.PixelHeight);
+        Assert.True(frame.IsFrozen);
     }
 
     [Fact]

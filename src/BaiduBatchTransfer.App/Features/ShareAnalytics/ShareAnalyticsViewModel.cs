@@ -52,7 +52,7 @@ public sealed class ShareAnalyticsViewModel : ObservableObject, IDisposable
     private bool sortDescending = true;
     private bool isRefreshing;
     private bool isActive;
-    private string statusMessage = "请选择左侧账号。";
+    private string statusMessage = "请在右侧选择网盘账号。";
     private string rangeStartText = "1";
     private string rangeEndText = "50";
     private IReadOnlyList<ShareAnalyticsRow> visibleItems = [];
@@ -257,13 +257,27 @@ public sealed class ShareAnalyticsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(LastSuccessfulSyncText));
         OnPropertyChanged(nameof(CacheStatusText));
         UpdateSummary();
-        StatusMessage = selectedAccountId is null ? "请选择左侧账号。" : "已选择账号，等待读取分享数据。";
+        StatusMessage = selectedAccountId is null ? "请在右侧选择网盘账号。" : "已选择账号，等待读取分享数据。";
         RefreshCommand.NotifyCanExecuteChanged();
         if (isActive && selectedAccountId is not null)
             ObserveActivation(EnterAsync(lifetime.Token));
     }
 
-    public async Task EnterAsync(CancellationToken cancellationToken = default)
+    // 只读已同步的数据。查看历史不触发单账号定时器或额外的联网刷新。
+    internal Task OpenHistoryAsync(Guid id, string name)
+    {
+        Leave();
+        selectedShareIds.Clear();
+        OnPropertyChanged(nameof(SelectedCount));
+        SelectAccount(id, name);
+        SearchText = "";
+        SelectedStatusOption = StatusFilterOptions[0];
+        return LoadAsync(true, lifetime.Token);
+    }
+
+    public Task EnterAsync(CancellationToken cancellationToken = default) => LoadAsync(false, cancellationToken);
+
+    private async Task LoadAsync(bool cacheOnly, CancellationToken cancellationToken)
     {
         isActive = true;
         var navigation = Interlocked.Increment(ref navigationGeneration);
@@ -281,9 +295,16 @@ public sealed class ShareAnalyticsViewModel : ObservableObject, IDisposable
         var token = activation.Token;
         try
         {
-            var cached = await service.LoadCachedAsync(selected, token);
+            var cached = !cacheOnly ? await service.LoadCachedAsync(selected, token)
+                : await Task.Run(() => service.LoadCachedAsync(selected, token), token);
             if (!CanApply(selected, selection, navigation)) return;
             Apply(cached);
+            if (cacheOnly)
+            {
+                StatusMessage = VisibleItems.Count == 0 ? "暂无当前分享，请返回明细刷新数据。" :
+                    "近五天按北京时间统计，缺少记录的日期显示为 —。";
+                return;
+            }
             if (cached.LastSuccessfulSyncAtUtc is not { } lastSuccess)
             {
                 await StartOrJoinRefreshAsync(selected, selection, navigation, token, RefreshOrigin.Initial);
@@ -308,6 +329,8 @@ public sealed class ShareAnalyticsViewModel : ObservableObject, IDisposable
 
     public void Leave()
     {
+        // 外壳导航、控件卸载和窗口关闭都可能触发离开。
+        if (!isActive) return;
         isActive = false;
         InvalidateExport();
         InvalidateBulkSelection();
@@ -976,8 +999,13 @@ public sealed class ShareAnalyticsViewModel : ObservableObject, IDisposable
     private void Open(ShareAnalyticsRow? row)
     {
         if (row is null) return;
-        _ = launcher.TryOpen(row.ShareUri, out var message);
-        StatusMessage = message;
+        StatusMessage = OpenShareLink(row.ShareUri);
+    }
+
+    internal string OpenShareLink(Uri uri)
+    {
+        launcher.TryOpen(uri, out var message);
+        return message;
     }
 
     private void UpdateDateLabels()

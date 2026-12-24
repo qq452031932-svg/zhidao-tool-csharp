@@ -14,7 +14,8 @@ public sealed record WorkspaceBatchItem(
     Guid BatchJobId,
     string DisplayText,
     string BatchStatus = "Queued",
-    DateTimeOffset? CreatedAt = null)
+    DateTimeOffset? CreatedAt = null,
+    DateTimeOffset? CompletedAt = null)
 {
     public override string ToString() => DisplayText;
 }

@@ -126,7 +126,7 @@ def parse_search_page(html: str) -> tuple[list[dict], int | None]:
             "url": html_lib.unescape(match.group(1)),
             "qid": match.group(2),
             "title": title,
-            "text": _plain(block),
+            "text": _plain(_PAN_HREF.sub(lambda hit: " " + hit[2] + " ", _SCRIPT.sub(" ", block))),
             "date": found_date.group(1) if found_date else "",
         })
     pns = [int(value) for value in _NEXT_PN.findall(html)]
@@ -160,18 +160,86 @@ def parse_detail_page(html: str) -> tuple[str, str]:
     return (fallback, "fallback") if fallback else ("", "empty")
 
 
-def parse_detail_record(html: str) -> tuple[str, str, str]:
+class _AnswerReader(HTMLParser):
+    """按回答保留正文和真实链接，不让评论、关联问题或页面导航参与配码。"""
+    _void = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+    _skip = frozenset("script style noscript template nav footer aside head".split())
+    _noise = re.compile(r"(?:^|[-_\s])(?:comments?|related|recommendations?|sidebar|footer|question-desc|q-content)(?:$|[-_\s])", re.I)
+    _root = re.compile(r"^(?:best|recommend|target|answer)-(?:text|content)(?:-\d+)?$")
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.answers = []
+        self.seen_ids = set()
+        self.fallback = []
+        self.has_root = False
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        ident = attr.get("id") or ""
+        classes = (attr.get("class") or "").split()
+        current = self.stack[-1][1] if self.stack else self.fallback
+        if tag in self._skip or self._noise.search(" ".join([ident, *classes])):
+            current = None
+        elif current is self.fallback and (
+                self._root.fullmatch(ident) or any(self._root.fullmatch(c) for c in classes)
+                or {"line", "content"}.issubset(classes) or attr.get("accuse") == "aContent"
+                or "answer-other-content" in classes):
+            self.has_root = True
+            aid = re.search(r"-(\d+)$", ident)
+            if aid and aid[1] in self.seen_ids:
+                current = None
+            else:
+                if aid:
+                    self.seen_ids.add(aid[1])
+                current = []
+                self.answers.append(current)
+        if current is not None and tag == "a":
+            url = (attr.get("href") or "").strip()
+            if _PAN_LINK.fullmatch(url):
+                current.append(url)
+        if tag not in self._void:
+            self.stack.append((tag, current))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        current = self.stack[-1][1] if self.stack else self.fallback
+        if current is not None and data.strip():
+            current.append(data)
+
+
+def answer_text(html: str) -> tuple[str, str]:
+    """一条回答只占一行。旧版无容器的页面保留可见正文兜底。"""
+    reader = _AnswerReader()
+    reader.feed(html)
+    reader.close()
+    blocks = reader.answers if reader.has_root else [reader.fallback]
+    body = "\n".join(" ".join(" ".join(parts).split()) for parts in blocks)
+    return body, "ok" if reader.has_root else "fallback"
+
+
+def parse_detail_record(html: str, *, all_answers=False) -> tuple[str, str, str]:
     """按 v1.0.4 返回 `(实际问题标题, 正文, ok/dead/fallback/empty)`。
 
-    短于 2000 字符的响应先判空；六种容器按原版顺序取首个非空正文。
+    采集使用 all_answers 逐条识别回答。默认保留六种旧容器的首个正文，兼容旧接口。
     通用 parse_detail_page 保留原有小片段解析能力，不受这个采集门槛影响。
     """
     if not html or len(html) < 2000:
         return "", "", "empty"
     title_match = re.search(r"<title>([\s\S]*?)_百度知道</title>", html)
     title = _plain(title_match.group(1)) if title_match else ""
-    if any(marker in html for marker in _DETAIL_DEAD_MARKERS):
+    if any(marker in html for marker in _DETAIL_DEAD_MARKERS) or (
+            all_answers and any(marker in html for marker in ("该问题已被删除", "问题已被删除", "此问题已删除", "问题不存在"))):
         return title, "", "dead"
+    if all_answers:
+        body, state = answer_text(html)
+        return title, body, state
     content = ""
     state = "empty"
     for pattern in _LEGACY_DETAIL_PATTERNS:
@@ -224,10 +292,10 @@ def _pan_candidates(text: str):
     for match in _PAN_LINK.finditer(text):
         if not any(href.start(2) <= match.start() < href.end(2) for href in hrefs):
             candidates.append((match.start(), match.group(0), False))
-    for _, raw_link, is_href in sorted(candidates):
+    for pos, raw_link, is_href in sorted(candidates):
         # 裸正文里的中文是 URL 后的说明；href 有引号边界，完整保留其值。
         raw_link = html_lib.unescape(raw_link)
-        yield raw_link if is_href else normalize_pan_url(_URL_PROSE_START.split(raw_link, maxsplit=1)[0])
+        yield pos, raw_link if is_href else normalize_pan_url(_URL_PROSE_START.split(raw_link, maxsplit=1)[0])
 
 
 def extract_pan_entries(text: str) -> list[dict]:
@@ -235,7 +303,7 @@ def extract_pan_entries(text: str) -> list[dict]:
     source = html_lib.unescape(text)
     entries: list[dict] = []
     seen: set[str] = set()
-    for link in _pan_candidates(text):
+    for _, link in _pan_candidates(text):
         key = link_key(link)
         if key in seen:
             continue
@@ -253,41 +321,56 @@ def collect_link_key(url: str) -> str:
     return match.group(1) if match else url
 
 
-def _collect_pwd(text: str, link: str) -> str:
-    query_match = _PWD_URL.search(urlsplit(link).query)
-    if query_match:
-        return query_match.group(1)
-    pos = text.find(link)
-    if pos < 0:
-        return ""
-    start = max(0, pos - 150)
-    link_end = pos + max(1, len(link))
-    best_pwd = ""
-    best_distance = None
-    for match in _PWD_TEXT.finditer(text[start:pos + 300]):
-        code_pos = start + match.start()
-        distance = pos - code_pos if code_pos < pos else max(0, code_pos - link_end)
-        if best_distance is None or distance < best_distance:
-            best_pwd, best_distance = match.group(1), distance
-    return best_pwd
+def _answer_codes(text, candidates):
+    """先划分链接之间的文字，再判断整组是前置码还是后置码。每段最多使用一次。"""
+    gaps = []
+    start = 0
+    for pos, link in candidates:
+        gaps.append(list(_PWD_TEXT.finditer(text, start, pos)))
+        start = pos + len(link)
+    gaps.append(list(_PWD_TEXT.finditer(text, start)))
+    prefix = not gaps[-1] and all(len(gap) == 1 for gap in gaps[:-1])
+    for index, (pos, link) in enumerate(candidates):
+        query = urlsplit(link).query
+        fields = [field for field in query.split("&") if field.lower().startswith("pwd=")]
+        if fields:
+            match = _PWD_URL.fullmatch(fields[0])
+            yield (match[1] if len(fields) == 1 and match else ""), True
+            continue
+        if prefix or (index == 0 and not gaps[1]):
+            matches = [m for m in gaps[index] if pos - m.start() <= 150]
+        else:
+            matches = [m for m in gaps[index + 1] if m.end() <= pos + 300]
+        codes = {m[1] for m in matches}
+        yield (codes.pop() if len(codes) == 1 else ""), False
 
 
 def extract_collect_entries(text: str) -> list[dict]:
-    """原版采集准入/去重/就近提取码规则，正文码独立保存而不追加 URL。
-
-    有意保留新版边界修复：href 的完整查询参数不会被截短，非法长 pwd
-    不会变成四位码；裸正文中的中文说明不并入 URL。通用 API 不受影响。
-    """
-    source = html_lib.unescape(text or "")
-    entries: list[dict] = []
-    seen: set[str] = set()
-    for link in _pan_candidates(text or ""):
-        key = collect_link_key(link)
-        if len(key) < 8 or key in seen:
+    """逐回答配码，重复分享优先取链接内的码，同优先级的码冲突时不猜。"""
+    entries = {}
+    explicit, nearby = {}, {}
+    malformed = set()
+    for line in (text or "").split("\n"):
+        candidates = list(_pan_candidates(line))
+        if not candidates:
             continue
-        seen.add(key)
-        entries.append({"link": link, "pwd": _collect_pwd(source, link)})
-    return entries
+        for (_, link), (pwd, inline) in zip(candidates, _answer_codes(line, candidates)):
+            key = collect_link_key(link)
+            if len(key) < 8:
+                continue
+            if key not in entries or (key in malformed and pwd):
+                entries[key] = {"link": link, "pwd": ""}
+                if inline and not pwd:
+                    malformed.add(key)
+                else:
+                    malformed.discard(key)
+            if pwd:
+                (explicit if inline else nearby).setdefault(key, set()).add(pwd)
+    for key, entry in entries.items():
+        codes = explicit.get(key) or nearby.get(key)
+        if codes and len(codes) == 1:
+            entry["pwd"] = next(iter(codes))
+    return list(entries.values())
 
 
 def extract_pan_links(text: str) -> list[str]:

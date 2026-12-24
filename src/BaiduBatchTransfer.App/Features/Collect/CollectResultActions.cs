@@ -23,7 +23,8 @@ public sealed class CollectResultActions(
     ImportViewModel import,
     Func<bool> canReceiveImport,
     Action showTransfer,
-    string? importDirectory = null) : ICollectResultActions
+    string? importDirectory = null,
+    Statistics.StatisticsJournal? statistics = null) : ICollectResultActions
 {
     public async Task<string> CopyLinksAsync(IReadOnlyList<CollectedRow> rows)
     {
@@ -54,11 +55,19 @@ public sealed class CollectResultActions(
 
     public async Task<string> SendToTransferAsync(IReadOnlyList<CollectedRow> rows)
     {
+        var eligible = rows.Where(row => row.LinkStatus != CollectLinkStatus.Invalid).ToArray();
+        var skipped = rows.Count - eligible.Length;
+        if (eligible.Length == 0) return $"未送入转存，已跳过 {skipped} 条失效链接。";
         if (!CanReceive()) return "批量转存暂不能接收新数据，请先处理当前任务或清空当前导入。";
         var previousSession = import.SessionId;
         var previousText = import.TextContent;
-        if ((previousSession is not null || !string.IsNullOrWhiteSpace(previousText)) &&
-            !await dialogs.ConfirmAsync("送入批量转存", $"批量转存已有导入内容。是否切换为本次采集的 {rows.Count} 条结果？"))
+        var review = eligible.Count(row => row.LinkStatus is CollectLinkStatus.Undetermined or CollectLinkStatus.PasswordProblem);
+        var replace = previousSession is not null || !string.IsNullOrWhiteSpace(previousText);
+        var warning = (skipped > 0 ? $"已跳过 {skipped} 条失效链接。" : "") +
+            (review > 0 ? $"另有 {review} 条链接暂无法判断或提取码有问题，请在转存前复核。" : "");
+        if ((replace || warning.Length > 0) && !await dialogs.ConfirmAsync("送入批量转存",
+            warning + (replace ? $"批量转存已有导入内容。是否替换为这 {eligible.Length} 条结果？" :
+                $"是否将剩余 {eligible.Length} 条结果送入批量转存？")))
             return "已取消送入批量转存，原导入内容和采集结果均保留。";
         bool Unchanged() => CanReceive() && import.SessionId == previousSession && import.TextContent == previousText;
         if (!Unchanged()) return "批量转存状态已变化，请稍后重试。";
@@ -66,11 +75,12 @@ public sealed class CollectResultActions(
         var directory = importDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BaiduBatchTransfer", "collect-imports");
-        var path = await Task.Run(() => WriteWorkbook(directory, rows));
+        var path = await Task.Run(() => WriteWorkbook(directory, eligible));
         if (!Unchanged()) return "批量转存状态已变化，尚未替换导入内容，请稍后重试。";
         showTransfer();
         await import.ImportExcelAsync(path, preserveCurrentOnFailure: true);
-        return $"批量转存：{import.StatusMessage}";
+        if (import.SessionId is { } session && session != previousSession) statistics?.BindImport(session, eligible);
+        return $"{warning}批量转存：{import.StatusMessage}";
     }
 
     private bool CanReceive() => import.CanImport && canReceiveImport();

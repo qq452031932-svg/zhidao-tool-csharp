@@ -126,6 +126,8 @@ public sealed class BatchDraft
             IsSharePermanent, IsShareAccessUnlimited, ExtractionCodeBehavior, FixedExtractionCode);
     }
 
+    public BatchFilePlan? Exclusions { get; init; }
+    public PromotionPlan[]? Promotions { get; init; }
     public Guid BatchJobId { get; }
     public Guid ImportSessionId { get; }
     public string Name { get; }

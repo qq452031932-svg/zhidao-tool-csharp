@@ -1,0 +1,27 @@
+<Window x:Class="BaiduBatchTransfer.App.Features.Promotions.DrivePicker"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Icon="{DynamicResource ProductWindowIcon}"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="680" Height="510" MinWidth="520" MinHeight="380"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{StaticResource PageBrush}">
+ <Grid Margin="16">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,12">
+   <Button x:Name="Up" Content="上一级" Click="GoUp" Style="{StaticResource SecondaryButtonStyle}"/>
+   <TextBlock x:Name="Folder" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+  </DockPanel>
+  <DataGrid Grid.Row="1" x:Name="Listing" AutoGenerateColumns="False" HeadersVisibility="Column"
+    IsReadOnly="True" CanUserAddRows="False" SelectionMode="Extended" MouseDoubleClick="EnterFolder" KeyDown="Navigate">
+    <DataGrid.Columns>
+     <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*"/>
+     <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="100"/>
+    </DataGrid.Columns>
+  </DataGrid>
+  <DockPanel Grid.Row="2" Margin="0,12,0,0">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button Content="取消" IsCancel="True" Style="{StaticResource SecondaryButtonStyle}"/>
+    <Button x:Name="Choose" Style="{StaticResource PrimaryButton}" Margin="0" Click="Accept"/>
+   </StackPanel>
+   <TextBlock x:Name="Hint" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+  </DockPanel>
+ </Grid>
+</Window>

@@ -156,7 +156,7 @@
                         </TextBlock>
                     </Grid>
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
-                        <Button Content="转存" Command="{Binding SelectMetricCommand}"
+                        <Button Content="被转存" Command="{Binding SelectMetricCommand}"
                                 CommandParameter="{x:Static domain:AccountShareMetric.Transfer}" Padding="8,4" Margin="0">
                             <Button.Style><Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}"><Style.Triggers><DataTrigger Binding="{Binding IsTransferSelected}" Value="True"><Setter Property="Background" Value="{StaticResource NavSelectedBrush}" /><Setter Property="Foreground" Value="{StaticResource BrandBrush}" /></DataTrigger></Style.Triggers></Style></Button.Style>
                         </Button>
@@ -174,7 +174,7 @@
                         <TextBlock Text="{Binding ValidCount, StringFormat=有效 {0:N0}}" Foreground="#067647" Margin="8,0,0,0" />
                         <TextBlock Text="{Binding InvalidCount, StringFormat=失效 {0:N0}}" Foreground="#B42318" Margin="8,0,0,0" />
                     </StackPanel>
-                    <Button Grid.Column="3" Command="{Binding RefreshCommand}"
+                    <Button x:Name="SingleRefresh" Grid.Column="3" Command="{Binding RefreshCommand}"
                             ToolTip="{Binding StatusMessage}" AutomationProperties.HelpText="{Binding StatusMessage}"
                             Margin="0" Padding="10,4">
                         <Button.Style><Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}"><Setter Property="Content" Value="刷新数据" /><Style.Triggers><DataTrigger Binding="{Binding IsRefreshing}" Value="True"><Setter Property="Content" Value="刷新中…" /></DataTrigger></Style.Triggers></Style></Button.Style>

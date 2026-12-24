@@ -41,7 +41,7 @@ class CollectionEngine:
         except Exception:
             self._check_stop()
             return "", "", "empty"
-        title, text, state = parse_detail_record(html)
+        title, text, state = parse_detail_record(html, all_answers=True)
         if warn and state == "fallback":
             self.stats["parse_warn"] += 1
             if self.stats["parse_warn"] <= 5:
@@ -51,7 +51,7 @@ class CollectionEngine:
     def _detail(self, item):
         title, text = item.get("title", ""), item.get("text", "")
         entries = extract_collect_entries(text)
-        if entries and self.detail_mode == "auto":
+        if any(entry.get("pwd") for entry in entries) and self.detail_mode == "auto":
             return title, text, entries
         if self.detail_mode in ("auto", "always"):
             self.on_status(f"{getattr(self, '_current_step', '采集')} · 读取问题：{title}")
@@ -59,7 +59,8 @@ class CollectionEngine:
             if state in ("dead", "empty"):
                 self.stats["dead" if state == "dead" else "detail_empty"] += 1
                 return title, text, entries
-            return real_title or title, body or text, extract_collect_entries(body)
+            found = extract_collect_entries(body)
+            return real_title or title, body or text, found or entries
         return title, text, entries
 
     def _after_search(self, items):
@@ -104,9 +105,8 @@ class CollectionEngine:
                     break
                 title = item.get("title", "")
                 entries = extract_collect_entries(item.get("text", ""))
-                if not entries:
-                    if details_used >= PRECISE_MAX_DETAIL:
-                        continue
+                if (not any(entry.get("pwd") for entry in entries) and self.detail_mode != "off"
+                        and details_used < PRECISE_MAX_DETAIL):
                     details_used += 1
                     title, _, entries = self._detail(item)
                 if not entries:
@@ -116,7 +116,7 @@ class CollectionEngine:
                 name = extract_resource_name(title) or word
                 for entry in entries:
                     self._check_stop()
-                    if self._add(name, entry["link"], entry["pwd"], item["url"]):
+                    if self._add(name, entry["link"], entry["pwd"], item["url"], candidates=entries, item_keyword=word):
                         got_one = True
                         break
             if got_one or next_pn is None:
@@ -238,7 +238,7 @@ class CollectionEngine:
             for entry in entries:
                 self._check_stop()
                 if self._add(name, entry["link"], entry["pwd"], item["url"],
-                             item_date=item_date, item_keyword=keyword, coverage_page=coverage_page):
+                             candidates=entries, item_date=item_date, item_keyword=keyword, coverage_page=coverage_page):
                     if max_additions is not None and len(self.items) - before >= max_additions:
                         return index + 1 < len(candidates)
                     break  # 原版每个问题只收录首个成功结果。
@@ -298,11 +298,8 @@ class CollectionEngine:
 
     def _run_fuzzy_fill(self, words):
         coverage_pages = set(self._item_coverage_pages.values()) if self._has_date_cap() else set()
-        expanded = []
-        for word in words:
-            for term in [word] + DOMAIN_EXTRA_KEYWORDS.get(word, []):
-                if term not in expanded:
-                    expanded.append(term)
+        # 映射按原词优先插入，随后才是去重后的领域扩展词。
+        expanded = list(self._fuzzy_term_owners)
         if self.time_range == "auto":
             self.on_log(f"优先最近一月，最多 {RECENT_PRIORITY_ROUNDS} 轮，每轮每个关键词查一页；未采足最多放宽到最近三个月（90天）")
             self._run_recent_rounds(expanded)
@@ -411,7 +408,9 @@ class CollectionEngine:
                     name = extract_resource_name(record.get("title", "")) or term
                     for entry in record.get("links", []):
                         self._check_stop()
-                        if self._add(name, entry.get("link", ""), entry.get("pwd", ""), record.get("source_url", "")):
+                        owner = term if self.mode == "precise" else self._fuzzy_term_owners.get(term, term)
+                        if self._add(name, entry.get("link", ""), entry.get("pwd", ""), record.get("source_url", ""),
+                                     candidates=record.get("links", []), item_keyword=owner):
                             if self.mode == "precise":
                                 self.found_keywords.add(term)
                                 self._save()

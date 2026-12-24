@@ -7,6 +7,155 @@ namespace BaiduBatchTransfer.BaiduAdapter.Tests;
 
 public sealed class BaiduWebApiClientTests
 {
+    [Theory]
+    [InlineData("""{"duplicated":{"list":[{"path":"/example"}]}}""", BaiduErrorKind.DuplicateSkipped)]
+    [InlineData("""{"duplicated":{"list":[]},"non_vip_limit":500}""", BaiduErrorKind.FileCountLimitExceeded)]
+    [InlineData("""{"target_file_nums_limit":"100"}""", BaiduErrorKind.FileCountLimitExceeded)]
+    [InlineData("""{"duplicated":{"list":[{"path":" "}]}}""", BaiduErrorKind.UnknownResponse)]
+    [InlineData("""{"target_file_nums":200}""", BaiduErrorKind.UnknownResponse)]
+    public async Task TransferCompoundErrorIsClassifiedWithoutResubmission(string extra, BaiduErrorKind expected)
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Html("""<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"课程","isdir":1}]}};</script>"""),
+            Json("{\"errno\":12," + extra[1..]));
+        var result = await new BaiduWebApiClient(handler).SaveWholeShareAsync(Session(),
+            new ShareReference("1share", "https://pan.baidu.com/s/1share"),
+            new RemoteDirectory("9",new RemotePath("/目标")),DuplicatePolicy.Rename,default);
+        Assert.Equal(expected, result.ErrorKind);
+        Assert.Equal(expected == BaiduErrorKind.UnknownResponse ? SubmissionAcceptance.Unknown :
+            SubmissionAcceptance.DefinitelyNotAccepted, result.SubmissionAcceptance);
+        Assert.Single(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer");
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AdInsertion_CopiesOnceWithFailOnConflictAndChecksDestination()
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Json("""{"errno":0,"list":[{"fs_id":1,"path":"/asset/readme.pdf","isdir":0,"md5":"x"}]}"""),
+            Json("""{"errno":0,"info":[{"errno":0}]}"""),
+            Json("""{"errno":0,"list":[{"fs_id":3,"path":"/dest/readme.pdf","isdir":0,"md5":"x"}]}"""));
+        var drive = await new BaiduWebApiClient(handler).OpenPromotionDriveAsync(Session(), default);
+        var file = Assert.Single(await drive.ListAsync("/asset", default));
+        await drive.CopyAsync(file, new("2", "/dest", true), default);
+        var write = Assert.Single(handler.Requests, r => r.Uri.AbsolutePath == "/api/filemanager");
+        Assert.Contains("opera=copy", write.Uri.Query);
+        Assert.Contains("ondup=fail", write.Body);
+        Assert.DoesNotContain("overwrite", write.Body);
+        Assert.Equal("/api/list", handler.Requests.Last().Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task AdInsertion_DoesNotInferTargetFromExistingSameNameAfterMissingReceipt()
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Html("""<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"课程","isdir":1}]}};</script>"""),
+            Json("""{"errno":0}"""));
+        var result = await new BaiduWebApiClient(handler).SaveWholeShareAsync(Session(),
+            new ShareReference("1share", "https://pan.baidu.com/s/1share") { RequireTransferReceiptIds = true },
+            new RemoteDirectory("9",new RemotePath("/目标")),DuplicatePolicy.Rename,default);
+        Assert.False(result.IsSuccess);
+        Assert.Single(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer");
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath == "/api/list");
+    }
+
+    [Fact]
+    public async Task AdInsertion_ConflictDoesNotTriggerAnotherWrite()
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Json("""{"errno":12,"info":[{"errno":-8}]}"""));
+        var drive = await new BaiduWebApiClient(handler).OpenPromotionDriveAsync(Session(), default);
+        await Assert.ThrowsAsync<InvalidDataException>(() => drive.CopyAsync(new("1","/asset/doc.pdf",false),
+            new("2","/dest",true),default));
+        Assert.Single(handler.Requests, r => r.Uri.AbsolutePath == "/api/filemanager");
+    }
+
+    [Fact]
+    public async Task FileExclusion_PreviewAndTransferKeepOnlyApprovedFiles()
+    {
+        const string token = """{"errno":0,"result":{"bdstoken":"test"}}""";
+        const string html = """<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"课程","isdir":1}]}};</script>""";
+        const string root = """{"errno":0,"list":[{"fs_id":11,"server_filename":"课程","isdir":1,"path":"/课程"}]}""";
+        const string children = """{"errno":0,"list":[{"fs_id":12,"server_filename":"推广.url","size":123,"isdir":0},{"fs_id":13,"server_filename":"课程.pdf","size":456,"isdir":0}]}""";
+        var handler = new ScriptedHandler(Json(token), Html(html), Json(root), Json(children),
+            Json(token), Html(html), Json(root), Json(children),
+            Json("""{"errno":0,"extra":{"list":[{"to_fs_id":1003,"server_filename":"课程.pdf"}]}}"""));
+        var client = new BaiduWebApiClient(handler);
+        var share = new ShareReference("1share","https://pan.baidu.com/s/1share");
+        var rules = new FileExclusionRules(Extensions: "url");
+        var preview = await client.PreviewFilesAsync(Session(), share, rules, default);
+        Assert.True(preview.Flattened);
+        Assert.Equal(123, preview.SkippedBytes);
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer");
+        var result = await client.SaveWholeShareAsync(Session(), share with { Filter = new(rules, preview.Digest) },
+            new RemoteDirectory("/测试目录", new RemotePath("/测试目录")), DuplicatePolicy.Rename, default);
+        Assert.True(result.IsSuccess);
+        Assert.Contains("fsidlist=%5B13%5D", Assert.Single(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer").Body);
+    }
+
+    [Fact]
+    public async Task FileExclusion_ReadsAllPagesEvenWhenTheFirstPageIsShort()
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Html("""<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"a.txt","isdir":0}]}};</script>"""),
+            Json("""{"errno":0,"has_more":true,"list":[{"fs_id":11,"server_filename":"a.txt","size":9,"isdir":0}]}"""),
+            Json("""{"errno":0,"has_more":false,"list":[{"fs_id":12,"server_filename":"b.url","size":10,"isdir":0}]}"""));
+        var result = await new BaiduWebApiClient(handler).PreviewFilesAsync(Session(),
+            new("1share","https://pan.baidu.com/s/1share"), new(Extensions: "url"), default);
+        Assert.Equal(2, result.Rows.Count);
+        Assert.True(result.Rows.Last().Skip);
+        Assert.Contains("page=2", handler.Requests.Last().Uri.Query);
+    }
+
+    [Theory]
+    [InlineData("""{"errno":0,"total":3,"list":[{"fs_id":11,"server_filename":"a.txt","size":9,"isdir":0}]}""")]
+    [InlineData("""{"errno":0,"list":[{"fs_id":11,"server_filename":"a.txt","isdir":0}]}""")]
+    [InlineData("""{"errno":0,"list":[{"fs_id":11,"server_filename":"a.txt","isdir":1}]}""")]
+    [InlineData("""{"errno":0,"list":[]}""")]
+    public async Task FileExclusion_CannotApproveIncompleteDirectory(string response)
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Html("""<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"a.txt","isdir":0}]}};</script>"""),
+            Json(response));
+        await Assert.ThrowsAsync<InvalidDataException>(() => new BaiduWebApiClient(handler).PreviewFilesAsync(
+            Session(), new("1share","https://pan.baidu.com/s/1share"), new(Extensions: "url"), default));
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer");
+    }
+
+    [Fact]
+    public async Task FileExclusion_AllMatchedNoSubmissionEvenWithCorrectDigest()
+    {
+        const string token = """{"errno":0,"result":{"bdstoken":"test"}}""";
+        const string html = """<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"a.txt","isdir":0}]}};</script>""";
+        const string list = """{"errno":0,"list":[{"fs_id":11,"server_filename":"a.txt","size":9,"isdir":0}]}""";
+        var handler = new ScriptedHandler(Json(token), Html(html), Json(list), Json(token), Html(html), Json(list));
+        var client = new BaiduWebApiClient(handler);
+        var reference = new ShareReference("1share","https://pan.baidu.com/s/1share");
+        var rules = new FileExclusionRules(Extensions: "txt");
+        var preview = await client.PreviewFilesAsync(Session(), reference, rules, default);
+        Assert.True(Assert.Single(preview.Rows).Skip);
+        var result = await client.SaveWholeShareAsync(Session(), reference with { Filter = new(rules, preview.Digest) },
+            new RemoteDirectory("/test", new RemotePath("/test")), DuplicatePolicy.Rename, default);
+        Assert.Equal(BaiduErrorKind.FileSelectionChanged, result.ErrorKind);
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer");
+    }
+
+    [Fact]
+    public async Task FileExclusion_ChangedOrEmptySelectionNeverWrites()
+    {
+        var handler = new ScriptedHandler(Json("""{"errno":0,"result":{"bdstoken":"test"}}"""),
+            Html("""<script>window.yunData={"shareid":42,"share_uk":88,"file_list":{"list":[{"fs_id":11,"server_filename":"a.txt","isdir":0}]}};</script>"""),
+            Json("""{"errno":0,"list":[{"fs_id":11,"server_filename":"a.txt","size":9,"isdir":0}]}"""));
+        var client = new BaiduWebApiClient(handler);
+        var share = new ShareReference("1share","https://pan.baidu.com/s/1share")
+            { Filter = new(new FileExclusionRules(Extensions: "exe"), "stale") };
+        var result = await client.SaveWholeShareAsync(Session(), share,
+            new RemoteDirectory("/测试目录", new RemotePath("/测试目录")), DuplicatePolicy.Rename, default);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(SubmissionAcceptance.DefinitelyNotAccepted, result.SubmissionAcceptance);
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath == "/share/transfer");
+    }
+
     [Fact]
     public async Task SaveWholeShare_VerifiesCodeTransfersEveryRootItemAndReturnsExactIds()
     {

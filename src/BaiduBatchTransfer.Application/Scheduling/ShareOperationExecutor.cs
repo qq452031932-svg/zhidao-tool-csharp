@@ -18,6 +18,7 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
     private readonly TimeProvider timeProvider;
     private readonly ShareSubmissionEngine submissionEngine;
     private readonly bool allowLegacySessionForAnyProfile;
+    private readonly ITransferPromotionService? promotions;
 
     public ShareOperationExecutor(
         IBaiduShareAdapter adapter,
@@ -27,7 +28,8 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
         IAsyncDelay delay,
         TimeProvider? timeProvider = null,
         ShareSubmissionEngine? submissionEngine = null,
-        bool allowLegacySessionForAnyProfile = false)
+        bool allowLegacySessionForAnyProfile = false,
+        ITransferPromotionService? promotions = null)
     {
         this.adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         this.sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
@@ -37,6 +39,7 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
         this.timeProvider = timeProvider ?? TimeProvider.System;
         this.submissionEngine = submissionEngine ?? new ShareSubmissionEngine();
         this.allowLegacySessionForAnyProfile = allowLegacySessionForAnyProfile;
+        this.promotions = promotions;
     }
 
     /// <summary>
@@ -119,6 +122,23 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
                 operation.Id, operation.Generation, operation.LeaseGeneration,
                 timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false))
             return Stale();
+
+        if (context.Promotion is { } plan)
+        {
+            bool confirmed = false;
+            try
+            {
+                if (!context.AcceptanceOnly && boundAdapter is null && promotions is not null &&
+                    plan.AccountId == operation.AccountId && context.PromotionTarget is { } path)
+                    confirmed = await promotions.BeforeShareAsync(execution.LegacySession!, plan, path,
+                        context.ExactRemoteItems, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception e) when (e is not OutOfMemoryException) { confirmed = false; }
+            if (!confirmed)
+                return await FailAsync(operation, "AdInsertionFailed", "广告插入未确认，暂未分享，请核对网盘。", cancellationToken)
+                    .ConfigureAwait(false);
+        }
 
         var discovery = boundAdapter is null
             ? await submissionEngine.DiscoverAsync(

@@ -16,7 +16,6 @@ namespace BaiduBatchTransfer.App;
 public sealed class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly object homeWorkspace;
-    private readonly object shareDataWorkspace;
     private readonly object batchTransferWorkspace;
     private readonly object adInsertionWorkspace;
     private readonly object fileExclusionWorkspace;
@@ -38,9 +37,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private readonly object capacityRefreshGate = new();
     private readonly CancellationTokenSource capacityLifetime = new();
     private object currentContent;
-    // 打开软件先看到首页：软件信息、授权状态、更新日志都在那里，新用户不必先猜
-    // 自己落在了哪个模块。此前直接进"监控反馈"，等于跳过了所有说明。
-    private string currentWorkspaceTitle = "首页";
+    // 保留「首页」导航标识，页头显示工作台。
+    private string currentWorkspaceTitle = "工作台";
     private string statusMessage = "就绪";
     private string accountStatusMessage;
     private bool isAccountOperationBusy;
@@ -56,7 +54,6 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public MainWindowViewModel(
         object homeWorkspace,
-        object shareDataWorkspace,
         object batchTransferWorkspace,
         object adInsertionWorkspace,
         object fileExclusionWorkspace,
@@ -78,7 +75,6 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         object? collectWorkspace = null)
     {
         this.homeWorkspace = homeWorkspace ?? throw new ArgumentNullException(nameof(homeWorkspace));
-        this.shareDataWorkspace = shareDataWorkspace ?? throw new ArgumentNullException(nameof(shareDataWorkspace));
         this.batchTransferWorkspace = batchTransferWorkspace ?? throw new ArgumentNullException(nameof(batchTransferWorkspace));
         this.adInsertionWorkspace = adInsertionWorkspace ?? throw new ArgumentNullException(nameof(adInsertionWorkspace));
         this.fileExclusionWorkspace = fileExclusionWorkspace ?? throw new ArgumentNullException(nameof(fileExclusionWorkspace));
@@ -113,8 +109,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         if (shareAnalyticsPreferenceLoadFailed)
             statusMessage = "账号查看偏好未能恢复。";
         currentContent = homeWorkspace;
-        ShowHomeCommand = new RelayCommand(() => ShowWorkspace(this.homeWorkspace, "首页"));
-        ShowShareDataCommand = new RelayCommand(() => ShowWorkspace(this.shareDataWorkspace, "监控反馈"));
+        ShowHomeCommand = new RelayCommand(() => ShowWorkspace(this.homeWorkspace, "工作台"));
         ShowBatchTransferCommand = new RelayCommand(() => ShowWorkspace(this.batchTransferWorkspace, "批量转存"));
         ShowAdInsertionCommand = new RelayCommand(() => ShowWorkspace(this.adInsertionWorkspace, "广告插入"));
         ShowFileExclusionCommand = new RelayCommand(() => ShowWorkspace(this.fileExclusionWorkspace, "文件排除"));
@@ -154,6 +149,29 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public string StatusMessage { get => statusMessage; private set => SetProperty(ref statusMessage, value); }
     public ObservableCollection<AccountAllocationRowViewModel> Accounts { get; }
     public string AdapterStatusMessage => loginLauncher.StatusMessage;
+    public string AccountSelectionTitle
+    {
+        get
+        {
+            var selected = Accounts.Where(row => row.IsSelected).ToArray();
+            return selected.Length switch
+            {
+                0 => "选择账号",
+                1 => selected[0].DisplayName,
+                _ => $"已选 {selected.Length} 个账号",
+            };
+        }
+    }
+
+    public bool SelectedAccountsAvailable => Accounts.Any(row => row.IsSelected) &&
+        Accounts.All(row => !row.IsSelected || row.StatusText == "可用");
+
+    private void NotifyAccountHeader()
+    {
+        OnPropertyChanged(nameof(AccountSelectionTitle));
+        OnPropertyChanged(nameof(SelectedAccountsAvailable));
+    }
+
     public string AccountStatusMessage { get => accountStatusMessage; private set => SetProperty(ref accountStatusMessage, value); }
     public string AccountManagementStatusMessage => accountManagementLauncher is null
         ? "账号管理尚不可用。"
@@ -173,7 +191,6 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
     public IRelayCommand ShowHomeCommand { get; }
-    public IRelayCommand ShowShareDataCommand { get; }
     public IRelayCommand ShowBatchTransferCommand { get; }
     public IRelayCommand ShowAdInsertionCommand { get; }
     public IRelayCommand ShowFileExclusionCommand { get; }
@@ -300,7 +317,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public Task ActivateInitialWorkspaceAsync(CancellationToken cancellationToken = default)
     {
-        if (Interlocked.CompareExchange(ref initialWorkspaceActivated, 1, 0) != 0 || enterShareData is null)
+        if (!ReferenceEquals(CurrentContent, homeWorkspace) ||
+            Interlocked.CompareExchange(ref initialWorkspaceActivated, 1, 0) != 0 || enterShareData is null)
             return Task.CompletedTask;
         return enterShareData(cancellationToken);
     }
@@ -407,11 +425,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void ShowWorkspace(object workspace, string title)
     {
-        if (!ReferenceEquals(workspace, shareDataWorkspace)) leaveShareData?.Invoke();
+        if (!ReferenceEquals(workspace, CurrentContent)) leaveShareData?.Invoke();
         CurrentContent = workspace;
         CurrentWorkspaceTitle = title;
-        if (ReferenceEquals(workspace, shareDataWorkspace) && enterShareData is not null)
-            ObserveWorkspaceActivation(enterShareData(capacityLifetime.Token));
     }
 
     private void OnAccountsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -419,6 +435,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void SynchronizeAccountSubscriptions(bool resolveMissingCurrent)
     {
+        NotifyAccountHeader();
         var current = Accounts.ToHashSet();
         foreach (var removed in subscribedAccountRows.Where(row => !current.Contains(row)).ToArray())
         {
@@ -434,6 +451,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void OnAccountPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (!isClosed && e.PropertyName == nameof(AccountAllocationRowViewModel.IsSelected)) NotifyAccountHeader();
         if (isClosed || suppressAccountSelectionHandling ||
             e.PropertyName != nameof(AccountAllocationRowViewModel.IsSelected) ||
             sender is not AccountAllocationRowViewModel row)
@@ -541,10 +559,5 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         catch { }
     }
 
-    private static async void ObserveWorkspaceActivation(Task operation)
-    {
-        try { await operation.ConfigureAwait(true); }
-        catch { }
-    }
 
 }

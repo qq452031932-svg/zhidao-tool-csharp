@@ -8,7 +8,12 @@ using System.Text.RegularExpressions;
 namespace BaiduBatchTransfer.App.Features.Collect;
 
 /// <summary>DefinitelyExpired 只在百度明确表示未登录时为真；网络或接口异常不算失效。</summary>
-public sealed record ZhidaoCookieValidationResult(bool IsValid, string Message, bool DefinitelyExpired = false);
+public sealed record ZhidaoCookieValidationResult(bool IsValid, string Message, bool DefinitelyExpired = false)
+{
+    internal bool NeedsReview { get; init; }
+    // 仅由固定诊断词和数值状态码组成，不传递响应原文、备注或异常信息。
+    internal string Diagnostic { get; init; } = "";
+}
 
 public interface IZhidaoCookieValidator
 {
@@ -47,7 +52,7 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
             return new(false, "Cookie 含有换行，请重新粘贴完整的 Cookie 请求头内容。");
 
         var result = await ValidateBulkAccountAsync(cookie, cancellationToken).ConfigureAwait(false);
-        if (result.IsValid || result.DefinitelyExpired)
+        if (result.IsValid || result.DefinitelyExpired || result.NeedsReview)
             return result;
 
         // 业务接口的数据错误不代表掉线；只用知道官网自身的登录证据复核。
@@ -68,45 +73,47 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
         try
         {
             using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.Unauthorized)
-                return Expired();
+            var status = $"接口 HTTP {(int)response.StatusCode}";
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                return Review($"{status}，请求受限");
             if (!response.IsSuccessStatusCode)
-                return new(false, "未能确认 Cookie：百度知道请求受限或服务暂不可用，请在浏览器确认登录后重试。");
+                return Unconfirmed(status);
 
             using var document = JsonDocument.Parse(
                 await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return Unconfirmed();
+                return Unconfirmed($"{status}，响应格式异常");
             var data = root.TryGetProperty("data", out var nested) ? nested : root;
             if (!TryReadCode(root, out var code) && !TryReadCode(data, out code))
-                return Unconfirmed();
+                return Unconfirmed($"{status}，未返回业务码");
+            var diagnostic = $"{status}，业务码 {code}";
             if (code is 401 or 403 or -1)
-                return Expired();
+                return Review($"{diagnostic}，{(code == -1 ? "接口异常" : "请求被拒绝")}");
             if (code != 200 || data.ValueKind != JsonValueKind.Object)
-                return Unconfirmed();
+                return Unconfirmed(diagnostic);
             if (data.TryGetProperty("isLogin", out var login) && login.ValueKind == JsonValueKind.False)
-                return Expired();
+                return Expired($"{diagnostic}，接口明确未登录");
             // 拒绝把空的成功信封当成有效登录；hasPermission 是现有账号接口的契约字段。
             if (!data.TryGetProperty("hasPermission", out var permission) ||
                 permission.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                return Unconfirmed();
+                return Unconfirmed($"{diagnostic}，账号信息不完整");
 
             return new(true, permission.GetBoolean()
                 ? "Cookie 验证通过，知道账号处于登录状态。"
-                : "Cookie 验证通过；该账号无批量发布权限，采集不依赖此权限。");
+                : "Cookie 验证通过；该账号无批量发布权限，采集不依赖此权限。") { Diagnostic = diagnostic };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new(false, "Cookie 验证超时，未能确认登录状态，请稍后重试。");
+            return Unconfirmed("接口超时");
         }
         catch (HttpRequestException)
         {
-            return new(false, "Cookie 验证网络请求失败，未能确认登录状态，请检查网络后重试。");
+            return Unconfirmed("接口网络请求失败");
         }
         catch (JsonException)
         {
-            return Unconfirmed();
+            return Unconfirmed("接口响应解析失败");
         }
     }
 
@@ -123,13 +130,18 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
         request.Headers.CacheControl = new() { NoCache = true };
 
+        ZhidaoCookieValidationResult Unknown(string reason) =>
+            Unconfirmed($"{unconfirmed.Diagnostic}，{reason}");
+
         try
         {
             // 首页通常超过主接口的64KiB缓冲上限；流式读取仍有独立大小和超时限制。
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxHomepageBytes)
-                return unconfirmed;
+            if (!response.IsSuccessStatusCode)
+                return Unknown($"官网 HTTP {(int)response.StatusCode}");
+            if (response.Content.Headers.ContentLength > MaxHomepageBytes)
+                return Unknown("官网响应过大");
 
             using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             using var body = new MemoryStream();
@@ -138,19 +150,25 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
             while ((count = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
             {
                 if (body.Length + count > MaxHomepageBytes)
-                    return unconfirmed;
+                    return Unknown("官网响应过大");
                 body.Write(buffer, 0, count);
             }
 
-            return ParseHomepage(Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length)) ?? unconfirmed;
+            var result = ParseHomepage(Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length));
+            return result is null ? Unknown("官网登录状态不明确")
+                : result with { Diagnostic = $"{unconfirmed.Diagnostic}，{result.Diagnostic}" };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return unconfirmed;
+            return Unknown("官网请求超时");
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or RegexMatchTimeoutException)
+        catch (Exception error) when (error is HttpRequestException or IOException)
         {
-            return unconfirmed;
+            return Unknown("官网网络请求失败");
+        }
+        catch (Exception error) when (error is JsonException or RegexMatchTimeoutException)
+        {
+            return Unknown("官网响应解析失败");
         }
     }
 
@@ -179,9 +197,9 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
         var name = ReadString(user, "name");
         var id = ReadString(user, "id");
         if (loggedIn == true && (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(id)))
-            return new(true, "Cookie 验证通过，百度知道官网确认账号已登录（在线）。");
+            return new(true, "Cookie 验证通过，百度知道官网确认账号已登录（在线）。") { Diagnostic = "官网已登录" };
         if (loggedIn == false && name == string.Empty && id == string.Empty)
-            return Expired();
+            return Expired("官网未登录");
 
         return null;
     }
@@ -198,9 +216,12 @@ public sealed class ZhidaoCookieValidator : IZhidaoCookieValidator
              field.ValueKind == JsonValueKind.String && int.TryParse(field.GetString(), out code));
     }
 
-    private static ZhidaoCookieValidationResult Expired() =>
-        new(false, "Cookie 已失效或未登录，请登录百度知道后重新复制 Cookie。", DefinitelyExpired: true);
+    private static ZhidaoCookieValidationResult Expired(string reason) =>
+        new(false, $"{reason}。请在百度知道确认登录状态。", DefinitelyExpired: true) { Diagnostic = reason };
 
-    private static ZhidaoCookieValidationResult Unconfirmed() =>
-        new(false, "百度知道未返回可确认的账号信息，无法验证 Cookie；请在浏览器确认登录后重试。");
+    private static ZhidaoCookieValidationResult Review(string reason) =>
+        new(false, $"{reason}。无法确定是否掉线，已暂停使用该账号。") { NeedsReview = true, Diagnostic = reason };
+
+    private static ZhidaoCookieValidationResult Unconfirmed(string reason) =>
+        new(false, $"{reason}。暂时无法验证，请稍后重试。") { Diagnostic = reason };
 }

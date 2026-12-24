@@ -31,6 +31,27 @@ public sealed record JobResultRow(
     bool ShareEnabled = true,
     string? ShareDetailMessage = null)
 {
+    public bool HasFailure => TransferStatus == "Failed" || ShareStatus == "Failed";
+    public bool HasGeneratedShare => GeneratedShareUrl is { Length: > 0 } && GeneratedExtractionCode is { Length: > 0 };
+    public string FailureReason => HasFailure
+        ? Common.WorkspaceLogBuffer.SanitizeForEntry(JobResultsViewModel.DescribeFailure(this)) : string.Empty;
+
+    public string TransferLabel => TransferStatusText switch
+    {
+        "处理中" => "转存中",
+        "等待" => "等待中",
+        _ => TransferStatusText,
+    };
+
+    public string ShareLabel => ShareStatusText switch
+    {
+        "成功" => "已分享",
+        "处理中" => "分享中",
+        "等待" or "等待转存" or "等待生成分享" => "等待中",
+        "转存未成功，未生成分享" => "—",
+        _ => ShareStatusText,
+    };
+
     public override string ToString() =>
         $"JobResultRow {{ TransferOperationId = {TransferOperationId}, CandidateSequence = {CandidateSequence}, TransferStatus = {TransferStatus}, ShareStatus = {ShareStatusText}, UserContent = [REDACTED] }}";
 }

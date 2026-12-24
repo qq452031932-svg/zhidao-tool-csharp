@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Collections.Specialized;
 using System.IO;
 using BaiduBatchTransfer.App.Features.Common;
+using BaiduBatchTransfer.App.Features.Exclusions;
+using BaiduBatchTransfer.App.Features.Promotions;
 using BaiduBatchTransfer.App.Features.Imports;
 using BaiduBatchTransfer.App.Features.Jobs;
 using BaiduBatchTransfer.App.Services;
@@ -18,6 +20,10 @@ namespace BaiduBatchTransfer.App.Features.Transfers;
 
 public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
 {
+    public FileExclusionViewModel? Exclusions { get; internal set; }
+    public AdInsertionViewModel? Promotions { get; internal set; }
+    internal Statistics.StatisticsJournal? Statistics { get; set; }
+    internal FileExclusionPreviewService? PreviewService { get; set; }
     private readonly IResultSaveDialog resultDirectoryDialog;
     private readonly IDialogService? dialogService;
     private readonly Func<CancellationToken, Task<bool>>? presentActivationAsync;
@@ -47,7 +53,8 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
     private Guid? simplifiedSelectedAccountId;
     private readonly HashSet<Guid> simplifiedSelectedAccountIds = [];
     private int selectedDataTabIndex;
-    private bool isConfigurationExpanded = true;
+    private bool isConfigurationExpanded;
+    private bool isPasteEditorOpen;
     private readonly HashSet<Guid> batchPendingRowIds = [];
     private int expectedOperationsPerResource;
     private bool createdBatchIsTerminal;
@@ -139,10 +146,8 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
         Import.Rows.CollectionChanged += OnPendingRowsChanged;
         ((INotifyCollectionChanged)Logs).CollectionChanged += OnLogsChanged;
         historyCleanup.PropertyChanged += OnHistoryCleanupPropertyChanged;
-        AppendPresentationLog(StatusMessage);
-        AppendPresentationLog(Import.StatusMessage);
-        AppendPresentationLog(RunPanel.StatusMessage);
-        AppendPresentationLog(RunPanel.Results.StatusMessage);
+        // 初始占位提示没有发生实际操作，避免把“尚未开始”当成多条警告。
+        logBuffer.AppendSafe(Import.StatusMessage, WorkspaceLogLevel.Information);
         AttachStartupNotices(startupNotices);
         if (IsSimplifiedDirectMode)
         {
@@ -336,12 +341,30 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
     // 与 TransferWorkspaceView.xaml 的 TabItem 顺序一致。
     public const int PendingLinksTabIndex = 0;
     public const int ResultsTabIndex = 1;
-    public const int RunLogTabIndex = 2;
 
-    /// <summary>
-    /// 导入与配置区是否展开。开始转存后自动收起：展开时它占掉大半屏，
-    /// 下方表格只剩三四行，而任务一旦跑起来配置就不能再改了，留着没意义。
-    /// </summary>
+    public bool IsPasteEditorOpen
+    {
+        get => isPasteEditorOpen;
+        set => SetProperty(ref isPasteEditorOpen, value);
+    }
+
+    public bool IsBatchInProgress => RunPanel.SelectedBatch is { BatchStatus: not ("Completed" or "CompletedWithShortfall" or "Cancelled") };
+
+    // 先选中新批次，异步交接随后才会装载结果。期间禁止展示或操作上一批的链接。
+    public bool ResultsMatchBatch => RunPanel.SelectedBatch is not { } batch ||
+        RunPanel.Results.BatchJobId == batch.BatchJobId;
+
+    public string ResultsTitle => RunPanel.SelectedBatch?.BatchStatus switch
+    {
+        "Paused" => "已暂停",
+        "Queued" => "等待转存",
+        "Active" => RunPanel.IsEndingBatch ? "正在停止" : AutoShare ? "正在转存并分享" : "正在转存",
+        "Cancelled" => "已停止",
+        "Completed" or "CompletedWithShortfall" when RunPanel.Results.CancelledCount > 0 => "已停止",
+        _ => "处理结果",
+    };
+
+    // 只折叠高级选项，导入、目录和常用开关始终可见。
     public bool IsConfigurationExpanded
     {
         get => isConfigurationExpanded;
@@ -353,7 +376,7 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
         get => selectedDataTabIndex;
         set
         {
-            if (value is < PendingLinksTabIndex or > RunLogTabIndex) return;
+            if (value is < PendingLinksTabIndex or > ResultsTabIndex) return;
             SetProperty(ref selectedDataTabIndex, value);
         }
     }
@@ -540,6 +563,8 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
     public void ApplyImportedDraft(ImportDraftReady draft)
     {
         if (isClosed) return;
+        if (IsPasteEditorOpen) Import.TextContent = string.Empty;
+        IsPasteEditorOpen = false;
         if (!IsStarting) SelectedDataTabIndex = PendingLinksTabIndex;
         if (Import.SessionId != draft.SessionId) Import.AttachSession(draft.SessionId);
         if (Wizard.CurrentImportSessionId == draft.SessionId)
@@ -731,11 +756,11 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
         using var activity = currentImportActivityGate.TryEnterActivity();
         if (activity is null) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        int? originalCount = null;
+        FileScanResult? reviewed = null;
         IsStarting = true;
-        // 点了"开始转存"就切到运行日志：进展和失败原因都写在那里，而用户此时多半
-        // 停在"待处理链接"上，看不到任何变化，会以为任务正在跑。未激活、目录无法
-        // 创建这类早退尤其如此——它们只写一行日志就返回了。
-        SelectedDataTabIndex = RunLogTabIndex;
+        // 日志固定在下方。校验未通过时保留待处理列表，只有批次实际创建后才进入结果。
+        IsPasteEditorOpen = false;
         IsConfigurationExpanded = false;
         StatusMessage = "正在准备转存任务……";
         try
@@ -800,6 +825,50 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
                 }
             }
 
+            if (Exclusions is { Enabled: true } settings)
+            {
+                if (!IsSimplifiedDirectMode || PreviewService is null || Wizard.CurrentImportSessionId is not { } importId)
+                {
+                    StatusMessage = "当前模式不支持文件排除，未提交转存。";
+                    return;
+                }
+                FileExclusionRules rules;
+                try { rules = settings.Snapshot(); }
+                catch (ArgumentException e)
+                {
+                    StatusMessage = $"文件排除设置有误，{e.Message}";
+                    return;
+                }
+                var preview = new ExclusionPreviewWindow(PreviewService, importId,
+                    Wizard.Accounts.First(a => a.IsSelected).AccountId, rules, linked.Token)
+                    { Owner = System.Windows.Application.Current.MainWindow };
+                if (preview.ShowDialog() != true || preview.Confirmed is not { } scan || !IsAlive(linked))
+                {
+                    StatusMessage = "已取消文件预览，未提交转存。";
+                    return;
+                }
+                reviewed = scan;
+                originalCount = Wizard.ReadyResourceCount;
+                Wizard.ApplyFilePlan(scan.Plan, scan.Included);
+                SynchronizeAccountState();
+                StatusMessage = $"文件排除预览已确认，保留 {scan.Included} 条链接，跳过 {scan.Skipped.Count} 条。";
+            }
+
+            if (Promotions is { Enabled: true } ads)
+            {
+                if (!IsSimplifiedDirectMode || !AutoShare)
+                {
+                    StatusMessage = "广告插入需要开启转存后自动分享，未提交转存。";
+                    return;
+                }
+                try { Wizard.Promotions = ads.BuildPlans(Wizard.Accounts.Where(x => x.IsSelected).Select(x => x.AccountId)); }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.IO.InvalidDataException)
+                {
+                    StatusMessage = "未提交转存，请检查广告插入设置。" + e.Message;
+                    return;
+                }
+            }
+
             if (resultDirectory is not null)
             {
                 try
@@ -836,7 +905,8 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
 
             // BatchDraftValidator skips precheck failures among Ready rows; other validation
             // failures reject the whole confirmation, so no row is marked before it succeeds.
-            var includedRowIds = Import.Rows.Where(row => row.Disposition == "Ready" && row.PrecheckStatus != "Failed")
+            var includedRowIds = Import.Rows.Where(row => row.Disposition == "Ready" && row.PrecheckStatus != "Failed" &&
+                    reviewed?.Skipped.Contains(row.SourceRowNumber) != true)
                 .Select(row => row.RowId).ToArray();
             var expectedOperations = Wizard.TransferMode == TransferMode.Replication
                 ? Wizard.Accounts.Count(account => account.IsSelected) : 1;
@@ -852,6 +922,12 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
                             : MapWizardValidationMessage(Wizard.ValidationMessage);
                 }
                 return;
+            }
+            if (reviewed is not null)
+            {
+                Statistics?.RecordExclusion(batch, reviewed.ExcludedCount, reviewed.SavedBytes);
+                foreach (var row in Import.Rows.Where(row => reviewed.Skipped.Contains(row.SourceRowNumber)))
+                    row.RuntimeStatusText = "已跳过（文件排除预览）";
             }
             batchPendingRowIds.UnionWith(includedRowIds);
             expectedOperationsPerResource = expectedOperations;
@@ -872,6 +948,12 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            Wizard.Promotions = null;
+            if (!isClosed && originalCount is { } count)
+            {
+                Wizard.ApplyFilePlan(null, count);
+                SynchronizeAccountState();
+            }
             if (!isClosed) IsStarting = false;
         }
     }
@@ -883,9 +965,6 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
             .AuthorizeAsync(LicenseOperationKind.Transfer, cancellationToken)
             .ConfigureAwait(true);
         if (result.IsAuthorized) return true;
-        // 授权失败是硬性拦截，日志里一行字很容易被当成普通警告划过去，所以同时
-        // 把运行日志顶到前台（StartAsync 已经切过，这里保证从别处调用也一样）。
-        SelectedDataTabIndex = RunLogTabIndex;
         StatusMessage = "软件尚未激活，操作未开始。请在「设置中心 → 软件授权」中激活后重试。";
         await PromptForActivationAsync(cancellationToken).ConfigureAwait(true);
         return false;
@@ -1056,6 +1135,7 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
             foreach (var row in Import.Rows.Where(row => row.Disposition == "Ready" && batchPendingRowIds.Contains(row.RowId)))
                 row.RuntimeStatusText = "已进入任务";
             RunPanel.PresentBatch(batchJobId);
+            SelectedDataTabIndex = ResultsTabIndex;
             OnPropertyChanged(nameof(CreatedBatchJobId));
             RaiseStartState();
         }
@@ -1264,6 +1344,18 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
     private void OnStatusSourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (isClosed) return;
+        if ((ReferenceEquals(sender, RunPanel) && e.PropertyName == nameof(WorkspaceRunPanelViewModel.SelectedBatch)) ||
+            (ReferenceEquals(sender, RunPanel.Results) &&
+                (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(JobResultsViewModel.BatchJobId))))
+            OnPropertyChanged(nameof(ResultsMatchBatch));
+        if (ReferenceEquals(sender, RunPanel) &&
+            e.PropertyName is nameof(WorkspaceRunPanelViewModel.SelectedBatch) or nameof(WorkspaceRunPanelViewModel.IsEndingBatch))
+        {
+            OnPropertyChanged(nameof(IsBatchInProgress));
+            OnPropertyChanged(nameof(ResultsTitle));
+        }
+        if (ReferenceEquals(sender, RunPanel.Results) && e.PropertyName == nameof(JobResultsViewModel.CancelledCount))
+            OnPropertyChanged(nameof(ResultsTitle));
         historyCleanup.NotifyAvailabilityChanged();
         if ((ReferenceEquals(sender, RunPanel) && e.PropertyName == nameof(WorkspaceRunPanelViewModel.IsBusy) && !RunPanel.IsBusy) ||
             (ReferenceEquals(sender, RunPanel.Results) && e.PropertyName == nameof(JobResultsViewModel.IsSaving) && !RunPanel.Results.IsSaving))
@@ -1276,8 +1368,7 @@ public sealed class TransferWorkspaceViewModel : ObservableObject, IDisposable
             e.PropertyName == nameof(JobResultsViewModel.BatchJobId) &&
             RunPanel.Results.BatchJobId != Guid.Empty)
         {
-            // Opening history may navigate to results; initializing the job just started
-            // must not override the run log or the user's subsequent tab choice.
+            // 本批次刷新结果时不打断用户切回待处理列表。
             if (!IsStarting && RunPanel.Results.BatchJobId != createdBatchJobId)
                 SelectedDataTabIndex = ResultsTabIndex;
             return;

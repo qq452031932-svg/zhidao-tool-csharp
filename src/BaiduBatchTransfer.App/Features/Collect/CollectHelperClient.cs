@@ -9,8 +9,14 @@ using System.Threading.Tasks;
 
 namespace BaiduBatchTransfer.App.Features.Collect;
 
+internal sealed record CollectBackup(string Link, string Pwd);
+
 /// <summary>采到的一条资源。Restored 表示续采时从断点交还的旧结果，而非本轮新采。</summary>
-public sealed record CollectedResource(string Name, string Link, string Pwd, string Source, bool Restored = false);
+public sealed record CollectedResource(string Name, string Link, string Pwd, string Source, bool Restored = false)
+{
+    public string Keyword { get; init; } = "";
+    internal IReadOnlyList<CollectBackup> Backups { get; init; } = [];
+}
 
 /// <summary>已采数量与目标数量；Target 为 0 表示不限量。</summary>
 public sealed record CollectProgress(int Found, int Target);
@@ -335,7 +341,7 @@ public sealed class CollectHelperClient : IAsyncDisposable
             case "item":
                 ResourceCollected?.Invoke(new CollectedResource(
                     Text(frame, "name"), Text(frame, "link"), Text(frame, "pwd"), Text(frame, "source"),
-                    Flag(frame, "restored")));
+                    Flag(frame, "restored")) { Keyword = Text(frame, "keyword"), Backups = ReadBackups(frame) });
                 break;
             case "progress":
                 ProgressChanged?.Invoke(new CollectProgress(Number(frame, "found"), Number(frame, "target")));
@@ -372,6 +378,26 @@ public sealed class CollectHelperClient : IAsyncDisposable
                 LogWritten?.Invoke($"忽略未知助手事件：{eventName.GetString()}");
                 break;
         }
+    }
+
+    private static IReadOnlyList<CollectBackup> ReadBackups(JsonElement frame)
+    {
+        if (!frame.TryGetProperty("backups", out var items) || items.ValueKind != JsonValueKind.Array ||
+            !BaiduShareLink.TryParse(Text(frame, "link"), out var mainId, out _)) return [];
+        var seen = new HashSet<string>(StringComparer.Ordinal) { mainId };
+        var result = new List<CollectBackup>(2);
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var link = Text(item, "link");
+            var pwd = Text(item, "pwd");
+            if (pwd.Length != 4 || !pwd.All(char.IsAsciiLetterOrDigit) ||
+                !BaiduShareLink.TryParse(link, out var id, out var embedded) ||
+                (embedded.Length > 0 && embedded != pwd) || !seen.Add(id)) continue;
+            result.Add(new(link, pwd));
+            if (result.Count == 2) break;
+        }
+        return result;
     }
 
     private static string Text(JsonElement frame, string name) =>

@@ -57,6 +57,18 @@ public sealed class BatchDraftValidator
         var rows = await ReadEligibleRowsAsync(session, draft, accounts, accountIds, rules, cancellationToken, unit.Imports).ConfigureAwait(false);
         var columnDefinitions = await unit.Imports.GetColumnDefinitionsAsync(session.Id, cancellationToken).ConfigureAwait(false);
         var selectedRecords = accounts.ToDictionary(account => account.Draft.AccountId);
+        if (draft.Promotions is { } promotions)
+        {
+            if (!draft.DirectBackground || draft.AcceptanceOnly || promotions.Length != selectedRecords.Count ||
+                !selectedRecords.Keys.ToHashSet().SetEquals(promotions.Select(p => p.AccountId)))
+                throw new BatchDraftValidationException("请为每个选中的转存账号单独配置广告素材。");
+            foreach (var promotion in promotions)
+            {
+                try { promotion.Validate(); }
+                catch (Exception e) when (e is ArgumentException or InvalidDataException)
+                { throw new BatchDraftValidationException("广告插入配置无效，请重新选择素材。"); }
+            }
+        }
         var workloadInputs = draft.Accounts.Select(account => new BatchWorkloadAccountInput(
             account.AccountId,
             account.PriorityOrder,
@@ -398,6 +410,15 @@ public sealed class BatchDraftValidator
                     throw new BatchDraftValidationException("A ready row is missing its normalized identity.");
                 if (!normalizedIds.Add(row.NormalizedShareId))
                     throw new BatchDraftValidationException("The import contains a duplicate normalized resource.");
+                if (draft.Exclusions is { } plan)
+                {
+                    if (!draft.DirectBackground || draft.AcceptanceOnly ||
+                        !plan.Hashes.TryGetValue(row.NormalizedShareId, out var digest))
+                        throw new BatchDraftValidationException("文件排除预览已过期，请重新预览。");
+                    if (digest.Length == 0) continue; // 整条排除，不占账号配额，也不生成分享
+                    if (digest.Length != 64 || !digest.All(char.IsAsciiHexDigit))
+                        throw new BatchDraftValidationException("文件清单无效，请重新预览。");
+                }
                 if (row.RequestedAccountName is not null && row.MappedAccountId is null)
                     throw new BatchDraftValidationException("A requested account name remains unresolved.");
                 if (row.MappedAccountId is { } mapped && !accountIds.Contains(mapped))
@@ -536,6 +557,10 @@ internal static class BatchConfirmationTokens
         writer.WriteString("result-directory", draft.ResultDirectory);
         writer.WriteBoolean("direct-background", draft.DirectBackground);
         writer.WriteInt32("max-concurrency", draft.MaxConcurrency);
+        if (draft.Exclusions is not null)
+            writer.WriteString("file-exclusions-v1", System.Text.Json.JsonSerializer.Serialize(draft.Exclusions));
+        if (draft.Promotions is not null)
+            writer.WriteString("ad-insertion-v1", System.Text.Json.JsonSerializer.Serialize(draft.Promotions));
         WriteAccountSelections(writer, draft.Accounts);
         return writer.GetHashHex();
     }
@@ -589,6 +614,10 @@ internal static class BatchConfirmationTokens
         writer.WriteString("result-directory", draft.ResultDirectory);
         writer.WriteBoolean("direct-background", draft.DirectBackground);
         writer.WriteInt32("max-concurrency", draft.MaxConcurrency);
+        if (draft.Exclusions is not null)
+            writer.WriteString("file-exclusions-v1", System.Text.Json.JsonSerializer.Serialize(draft.Exclusions));
+        if (draft.Promotions is not null)
+            writer.WriteString("ad-insertion-v1", System.Text.Json.JsonSerializer.Serialize(draft.Promotions));
         writer.WriteString("column-mapping-fingerprint", session.ColumnMappingFingerprint);
         WriteAccountSelections(writer, draft.Accounts);
         writer.WriteInt32("row-count", rows.Count);

@@ -281,24 +281,31 @@
         <Setter Property="Margin" Value="0,0,0,14" />
     </Style>
 
-    <!-- 导航项：34px 高、6px 间隔的文字按钮读起来像一串标签；加高到 44px 并给
-         选中项一块完整的浅色底，导航才会被看成一组可点的区块。 -->
-    <Style x:Key="NavItemStyle" TargetType="Button"
-           BasedOn="{StaticResource ToolbarButtonStyle}">
-        <Setter Property="Height" Value="44" />
-        <Setter Property="Padding" Value="16,10" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+    <Style x:Key="NavItemStyle" TargetType="Button" BasedOn="{StaticResource ToolbarButtonStyle}">
+        <Setter Property="Height" Value="48" />
+        <Setter Property="FontSize" Value="17" />
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="#E4EFF1" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="Margin" Value="0,0,0,4" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="9">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
+                            <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}"
+                                  Width="23" Height="23" Stretch="Uniform" StrokeThickness="1.65" VerticalAlignment="Center"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            <ContentPresenter Margin="14,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                <Setter Property="Background" Value="#21454B" />
             </Trigger>
         </Style.Triggers>
     </Style>

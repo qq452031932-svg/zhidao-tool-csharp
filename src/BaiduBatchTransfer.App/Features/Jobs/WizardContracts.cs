@@ -182,6 +182,8 @@ public sealed record WizardBatchDraft(
     bool DirectBackground = false,
     int MaxConcurrency = 1)
 {
+    public BatchFilePlan? Exclusions { get; init; }
+    public PromotionPlan[]? Promotions { get; init; }
     public override string ToString() =>
         $"WizardBatchDraft {{ Identity = [REDACTED], JobName = [REDACTED], TransferMode = {TransferMode}, QuotaBasis = {QuotaBasis}, Accounts = {Accounts?.Count ?? 0}, PathsAndCodes = [REDACTED], IsSharePermanent = {IsSharePermanent}, IsShareAccessUnlimited = {IsShareAccessUnlimited}, ExtractionCodeBehavior = {ExtractionCodeBehavior}, ExistingSharePolicy = {ExistingSharePolicy} }}";
 }
@@ -425,7 +427,7 @@ public sealed class WizardBatchService(CreateBatchService service) : IWizardBatc
         draft.AcceptanceOnly,
         draft.ResultDirectory,
         draft.DirectBackground,
-        draft.MaxConcurrency);
+        draft.MaxConcurrency) { Exclusions = draft.Exclusions, Promotions = draft.Promotions };
 }
 
 internal static class ImportUiText

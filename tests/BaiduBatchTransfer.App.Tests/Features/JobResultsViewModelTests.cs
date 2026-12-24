@@ -928,6 +928,32 @@ public sealed class JobResultsViewModelTests
     }
 
     [Fact]
+    public async Task ProgressUsesAllOperationsAndCountsTerminalProblemsOnce()
+    {
+        var vm = Create(new FakeWorkflow { Summary = new(3, 5, 1, 0, 2, 1, 1) });
+        Assert.Equal(0, vm.ProgressPercent);
+        await vm.InitializeAsync(Guid.NewGuid());
+        Assert.Equal(3, vm.ProcessedCount);
+        Assert.Equal("已处理 3 / 5", vm.ProgressText);
+        Assert.Equal(60, vm.ProgressPercent);
+        vm.Reset();
+        Assert.Equal(0, vm.ProgressPercent);
+    }
+
+    [Fact]
+    public void ResultActionsDistinguishFailedSharesFromPendingTransfers()
+    {
+        var row = Row(1) with { TransferStatus = "Succeeded", ShareStatus = "Failed", ShareDetailMessage = "目录不可用" };
+        Assert.True(row.HasFailure);
+        Assert.Contains("分享失败", row.FailureReason);
+        Assert.Contains("目录不可用", row.FailureReason);
+        var pending = row with { TransferStatus = "Waiting", ShareStatus = null };
+        Assert.False(pending.HasFailure);
+        Assert.Empty(pending.FailureReason);
+        Assert.False(pending.HasGeneratedShare);
+    }
+
+    [Fact]
     public void ViewUsesVirtualizedResultGridWithoutTechnicalRecoveryControls()
     {
         var xaml = File.ReadAllText(Path.Combine(
@@ -937,7 +963,12 @@ public sealed class JobResultsViewModelTests
         Assert.Contains("SelectedItem=\"{Binding SelectedItem, Mode=TwoWay}\"", xaml);
         Assert.Contains("VirtualizationMode=\"Recycling\"", xaml);
         Assert.Contains("Style=\"{StaticResource DenseDataGridStyle}\"", xaml);
-        Assert.Contains("RowHeight=\"34\"", xaml);
+        Assert.Contains("RowHeight=\"38\"", xaml);
+        Assert.Contains("Header=\"资源名称\"", xaml);
+        Assert.Contains("Header=\"操作\"", xaml);
+        Assert.Contains("Content=\"查看原因\"", xaml);
+        Assert.Contains("Header=\"显示详细列\"", xaml);
+        Assert.Contains("CommandParameter=\"{Binding}\"", xaml);
         Assert.Contains("ColumnHeaderHeight=\"38\"", xaml);
         Assert.Contains("Header=\"原链接\"", xaml);
         Assert.Contains("Header=\"百度保存目录\"", xaml);
@@ -959,7 +990,7 @@ public sealed class JobResultsViewModelTests
         Assert.Contains("Content=\"下一页\"", xaml);
         Assert.Contains("Content=\"刷新结果\"", xaml);
         Assert.Contains("Content=\"另存结果表格\"", xaml);
-        Assert.Contains("Content=\"复制链接和提取码\"", xaml);
+        Assert.Contains("Header=\"复制链接和提取码\"", xaml);
         Assert.Contains("Command=\"{Binding CopyGeneratedShareCommand}\"", xaml);
         Assert.Contains("x:Name=\"ResultsGrid\"", xaml);
         Assert.Contains("CommandParameter=\"{Binding SelectedItem, ElementName=ResultsGrid}\"", xaml);

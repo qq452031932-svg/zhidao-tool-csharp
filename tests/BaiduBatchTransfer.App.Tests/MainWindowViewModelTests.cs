@@ -18,7 +18,7 @@ namespace BaiduBatchTransfer.App.Tests;
 public sealed class MainWindowViewModelTests
 {
     [Fact]
-    public void ShellUsesAccountFeatureAndContentColumns()
+    public void ShellUsesNavigationAndContentColumnsWithAnAccountOverlay()
     {
         var document = LoadMainWindowDocument();
         var shellBody = FindNamedElement(document, "ShellBody");
@@ -27,7 +27,7 @@ public sealed class MainWindowViewModelTests
             .Select(column => AttributeValue(column, "Width") ?? string.Empty)
             .ToArray();
 
-        Assert.Equal(["200", "16", "*", "16", "Auto"], columns);
+        Assert.Equal(["Auto", "*"], columns);
 
         var accountRail = FindNamedElement(document, "AccountRail");
         var accountCommands = accountRail.Descendants(PresentationNamespace + "Button")
@@ -40,14 +40,14 @@ public sealed class MainWindowViewModelTests
         var featureRail = FindNamedElement(document, "FeatureRail");
         var featureButtons = featureRail.Descendants(PresentationNamespace + "Button").ToArray();
         Assert.Equal(
-            ["首页", "批量转存", "知道采集", "监控反馈", "广告插入", "文件排除", "数据统计", "设置中心"],
+            ["首页", "批量转存", "知道采集", "广告插入", "文件排除", "数据统计", "设置中心"],
             featureButtons.Select(button => AttributeValue(button, "Content")));
         Assert.Equal(
             [
                 "{Binding ShowHomeCommand}",
                 "{Binding ShowBatchTransferCommand}",
                 "{Binding ShowCollectCommand}",
-                "{Binding ShowShareDataCommand}",
+
                 "{Binding ShowAdInsertionCommand}",
                 "{Binding ShowFileExclusionCommand}",
                 "{Binding ShowStatisticsCommand}",
@@ -93,7 +93,7 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
-    public void FeatureNavigationMatchesTheCenteredTopAlignedReferenceLayout()
+    public void FeatureNavigationKeepsSettingsAtTheBottomAndAlignsIconsOnTheLeft()
     {
         var document = LoadMainWindowDocument();
         var featureRail = FindNamedElement(document, "FeatureRail");
@@ -101,14 +101,18 @@ public sealed class MainWindowViewModelTests
             .Single(element => AttributeValue(element, XamlNamespace + "Name") == "FeatureMenu");
 
         Assert.Equal("Top", AttributeValue(menu, "VerticalAlignment"));
-        Assert.Equal("0,24,0,0", AttributeValue(menu, "Margin"));
+        Assert.Equal("0,16,0,0", AttributeValue(menu, "Margin"));
+        Assert.Equal(6, menu.Elements(PresentationNamespace + "Button").Count());
+        var settings = featureRail.Descendants(PresentationNamespace + "Button").Last();
+        Assert.Equal("设置中心", AttributeValue(settings, "Content"));
+        Assert.Equal("3", AttributeValue(settings.Parent!, "Grid.Row"));
 
         var theme = XDocument.Load(SuperPanThemePath());
         var navStyle = theme.Descendants(PresentationNamespace + "Style")
             .Single(style => AttributeValue(style, XamlNamespace + "Key") == "NavItemStyle");
         var setters = navStyle.Elements(PresentationNamespace + "Setter")
             .ToDictionary(setter => AttributeValue(setter, "Property")!, setter => AttributeValue(setter, "Value"));
-        Assert.Equal("Center", setters["HorizontalContentAlignment"]);
+        Assert.Equal("Left", setters["HorizontalContentAlignment"]);
         Assert.Equal("Stretch", setters["HorizontalAlignment"]);
     }
 
@@ -156,9 +160,8 @@ public sealed class MainWindowViewModelTests
         var selections = new List<(Guid? Id, string? Name)>();
         var saves = new List<Guid?>();
         var activations = 0;
-        var shareData = new object();
         var vm = new MainWindowViewModel(
-            new object(), shareData, new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(), accounts: accounts,
             selectShareAnalyticsAccount: (id, name) => selections.Add((id, name)),
             initialShareAnalyticsAccountId: second.AccountId,
@@ -171,6 +174,8 @@ public sealed class MainWindowViewModelTests
         await vm.ActivateInitialWorkspaceAsync();
         await vm.ActivateInitialWorkspaceAsync();
         Assert.Equal(1, activations);
+        vm.ShowStatisticsCommand.Execute(null);
+        Assert.Equal(1, activations);
         vm.Close();
     }
 
@@ -182,7 +187,7 @@ public sealed class MainWindowViewModelTests
         var saves = new List<Guid?>();
 
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: new ObservableCollection<AccountAllocationRowViewModel> { account },
             selectShareAnalyticsAccount: (id, _) => selections.Add(id),
@@ -203,7 +208,7 @@ public sealed class MainWindowViewModelTests
         var selections = new List<Guid?>();
 
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: new ObservableCollection<AccountAllocationRowViewModel> { first, second },
             selectShareAnalyticsAccount: (id, _) => selections.Add(id));
@@ -220,7 +225,7 @@ public sealed class MainWindowViewModelTests
         var selections = new List<Guid?>();
         var saves = new List<Guid?>();
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: new ObservableCollection<AccountAllocationRowViewModel> { first, second },
             selectShareAnalyticsAccount: (id, _) => selections.Add(id),
@@ -243,7 +248,7 @@ public sealed class MainWindowViewModelTests
         var selections = new List<Guid?>();
         var saves = new List<Guid?>();
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: accounts,
             selectShareAnalyticsAccount: (id, _) => selections.Add(id),
@@ -269,7 +274,7 @@ public sealed class MainWindowViewModelTests
         var selections = new List<Guid?>();
         var saves = new List<Guid?>();
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: accounts,
             selectShareAnalyticsAccount: (id, _) => selections.Add(id),
@@ -290,7 +295,7 @@ public sealed class MainWindowViewModelTests
         var first = AccountRow("甲");
         var second = AccountRow("乙");
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: new ObservableCollection<AccountAllocationRowViewModel> { first, second },
             saveShareAnalyticsAccount: (_, _) => throw new InvalidOperationException("secret"));
@@ -307,7 +312,7 @@ public sealed class MainWindowViewModelTests
     public void PreferenceLoadFailureUsesSafeStatusWithoutExceptionDetails()
     {
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             shareAnalyticsPreferenceLoadFailed: true);
 
@@ -324,7 +329,7 @@ public sealed class MainWindowViewModelTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource<Guid?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: new ObservableCollection<AccountAllocationRowViewModel> { first, second },
             saveShareAnalyticsAccount: async (id, token) =>
@@ -351,7 +356,7 @@ public sealed class MainWindowViewModelTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = new MainWindowViewModel(
-            new object(), new object(), new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object(), new object(),
             new FakeLoginLauncher(),
             accounts: new ObservableCollection<AccountAllocationRowViewModel> { first, second },
             saveShareAnalyticsAccount: async (_, token) =>
@@ -406,7 +411,8 @@ public sealed class MainWindowViewModelTests
         var document = XDocument.Load(xamlPath);
 
         var shellBody = FindNamedElement(document, "ShellBody");
-        Assert.Equal("12", AttributeValue(shellBody, "Margin"));
+        Assert.Equal("1", AttributeValue(FindNamedElement(document, "ContentWorkbench"), "Grid.Column"));
+        Assert.Equal("1", AttributeValue(FindNamedElement(document, "AccountRail"), "Grid.Column"));
 
         var accountRail = FindNamedElement(document, "AccountRail");
         Assert.Equal("{StaticResource SurfaceBrush}", AttributeValue(accountRail, "Background"));
@@ -438,16 +444,15 @@ public sealed class MainWindowViewModelTests
             textBlock => AttributeValue(textBlock, "Text") == "{Binding StatusText}");
 
         var featureRail = FindNamedElement(document, "FeatureRail");
-        Assert.Equal("{StaticResource SurfaceBrush}", AttributeValue(featureRail, "Background"));
-        Assert.Equal("{StaticResource PanelBorderBrush}", AttributeValue(featureRail, "BorderBrush"));
+        Assert.Equal("#102F36", AttributeValue(featureRail, "Background"));
         var featureCopy = featureRail.Descendants(PresentationNamespace + "TextBlock")
             .Select(textBlock => AttributeValue(textBlock, "Text"))
             .ToArray();
-        Assert.Contains("功能导航", featureCopy);
-        Assert.Contains("选择一个工作模块", featureCopy);
+        Assert.Contains("{Binding ApplicationTitle}", featureCopy);
+        Assert.Contains("{Binding ApplicationVersionDisplay}", featureCopy);
         var featureButtons = featureRail.Descendants(PresentationNamespace + "Button").ToArray();
         Assert.Equal(
-            ["首页", "批量转存", "知道采集", "监控反馈", "广告插入", "文件排除", "数据统计", "设置中心"],
+            ["首页", "批量转存", "知道采集", "广告插入", "文件排除", "数据统计", "设置中心"],
             featureButtons.Select(button => AttributeValue(button, "Content")));
         Assert.All(featureButtons, button => Assert.Contains(
             button.Descendants(PresentationNamespace + "DataTrigger"),
@@ -456,7 +461,7 @@ public sealed class MainWindowViewModelTests
         var moduleBadge = FindNamedElement(document, "CurrentWorkspaceBadge");
         var moduleBadgeText = Assert.Single(moduleBadge.Descendants(PresentationNamespace + "TextBlock"));
         Assert.Equal(
-            "{Binding CurrentWorkspaceTitle, StringFormat=当前模块：{0}}",
+            "{Binding CurrentWorkspaceTitle}",
             AttributeValue(moduleBadgeText, "Text"));
         Assert.DoesNotContain("#102A43", xaml, StringComparison.OrdinalIgnoreCase);
     }
@@ -544,18 +549,17 @@ public sealed class MainWindowViewModelTests
     {
         var login = new FakeLoginLauncher();
         var home = new object();
-        var linkMonitor = new object();
+        var collect = new object();
         var transfer = new object();
         var adInsertion = new object();
         var fileExclusion = new object();
         var statistics = new object();
         var settings = new object();
         var vm = new MainWindowViewModel(
-            home, linkMonitor, transfer, adInsertion, fileExclusion, statistics, settings, login);
+            home, transfer, adInsertion, fileExclusion, statistics, settings, login, collectWorkspace: collect);
 
-        // 打开软件先看到首页：软件信息、授权状态与更新日志都在那里。此前直接落在
-        // "监控反馈"，新用户看到的是一个空列表，既不知道自己在哪也不知道该做什么。
-        Assert.Equal("首页", vm.CurrentWorkspaceTitle);
+        // 首页保留原来的导航入口，启动和再次进入时都展示工作台。
+        Assert.Equal("工作台", vm.CurrentWorkspaceTitle);
         Assert.Same(home, vm.CurrentContent);
         Assert.Same(transfer, vm.BatchTransferWorkspace);
         Assert.Equal("知道综合工具", vm.ApplicationTitle);
@@ -571,8 +575,8 @@ public sealed class MainWindowViewModelTests
         Assert.Collection(
             new (IRelayCommand Command, string Title, object Workspace)[]
             {
-                (vm.ShowHomeCommand, "首页", home),
-                (vm.ShowShareDataCommand, "监控反馈", linkMonitor),
+                (vm.ShowHomeCommand, "工作台", home),
+                (vm.ShowCollectCommand, "知道采集", collect),
                 (vm.ShowBatchTransferCommand, "批量转存", transfer),
                 (vm.ShowAdInsertionCommand, "广告插入", adInsertion),
                 (vm.ShowFileExclusionCommand, "文件排除", fileExclusion),
@@ -599,14 +603,33 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
-    public void ShellUsesTheApprovedProductSubtitle()
+    public void ShellShowsProductNameWithCurrentModuleAndAccountSelection()
     {
         var xaml = File.ReadAllText(MainWindowXamlPath());
 
         Assert.Contains("Title=\"知道综合工具\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Text=\"百度网盘批量管理工作台\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"{Binding AccountSelectionTitle}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"{Binding CurrentWorkspaceTitle}\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("百度网盘批量管理工作台", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Title=\"百度批量转存\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("百度网盘批量工作台", xaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HeaderReflectsRealSelectionAndAvailabilityAsAccountsChange()
+    {
+        var accounts = new ObservableCollection<AccountAllocationRowViewModel> { AccountRow("甲"), AccountRow("乙") };
+        var vm = CreateViewModel(new FakeLoginLauncher(), accounts: accounts);
+        Assert.Equal("选择账号", vm.AccountSelectionTitle);
+        Assert.False(vm.SelectedAccountsAvailable);
+        accounts[0].IsSelected = true;
+        Assert.Equal("甲", vm.AccountSelectionTitle);
+        Assert.True(vm.SelectedAccountsAvailable);
+        accounts[1].IsSelected = true;
+        Assert.Equal("已选 2 个账号", vm.AccountSelectionTitle);
+        accounts.RemoveAt(0);
+        Assert.Equal("乙", vm.AccountSelectionTitle);
+        vm.Close();
     }
 
     [Fact]
@@ -684,7 +707,7 @@ public sealed class MainWindowViewModelTests
                 "ShowFileExclusionCommand",
                 "ShowHomeCommand",
                 "ShowSettingsCommand",
-                "ShowShareDataCommand",
+
                 "ShowStatisticsCommand",
             ],
             navigationProperties);
@@ -870,7 +893,7 @@ public sealed class MainWindowViewModelTests
 
         Assert.Contains("Content=\"刷新账号\" Command=\"{Binding RefreshAccountsCommand}\"", xaml);
         Assert.Contains("Content=\"首页\" Command=\"{Binding ShowHomeCommand}\"", xaml);
-        Assert.Contains("Content=\"监控反馈\" Command=\"{Binding ShowShareDataCommand}\"", xaml);
+        Assert.DoesNotContain("Content=\"监控反馈\" Command=\"{Binding ShowShareDataCommand}\"", xaml);
         Assert.Contains("Content=\"批量转存\" Command=\"{Binding ShowBatchTransferCommand}\"", xaml);
         Assert.Contains("Content=\"广告插入\" Command=\"{Binding ShowAdInsertionCommand}\"", xaml);
         Assert.Contains("Content=\"文件排除\" Command=\"{Binding ShowFileExclusionCommand}\"", xaml);
@@ -989,10 +1012,10 @@ public sealed class MainWindowViewModelTests
         Func<Guid, CancellationToken, Task<AccountCapacityRefreshResult>>? refreshAccountCapacity = null,
         LicenseRuntimeAuthorizationState? licenseAuthorizationState = null)
     {
-        var placeholders = Enumerable.Range(0, 7).Select(_ => new object()).ToArray();
+        var placeholders = Enumerable.Range(0, 6).Select(_ => new object()).ToArray();
         return new MainWindowViewModel(
             placeholders[0], placeholders[1], placeholders[2], placeholders[3],
-            placeholders[4], placeholders[5], placeholders[6],
+            placeholders[4], placeholders[5],
             loginLauncher,
             accountManagementLauncher,
             refreshAccounts,

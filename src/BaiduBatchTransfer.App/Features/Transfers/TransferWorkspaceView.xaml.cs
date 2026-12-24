@@ -14,7 +14,34 @@ public partial class TransferWorkspaceView : UserControl
         _ = new TransferPasteInputAutoHeight(this, BulkPasteInput);
         DataContext = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         ResultsHost.Content = new JobResultsView(viewModel.RunPanel.Results);
-        _ = new WorkspaceLogAutoScroll(this, TransferLogsList, viewModel.Logs);
+        var scroll = new WorkspaceLogAutoScroll(this, TransferLogsList, viewModel.Logs);
+        AutoScrollLogs.Checked += (_, _) => scroll.SetEnabled(true);
+        AutoScrollLogs.Unchecked += (_, _) => scroll.SetEnabled(false);
+        ShowResultsButton.Click += (_, _) => viewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.ResultsTabIndex;
+        ShowPendingButton.Click += (_, _) => viewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
+        PasteLinksButton.Click += (_, _) =>
+        {
+            if (viewModel.IsPasteEditorOpen)
+            {
+                BulkPasteInput.Focus();
+                return;
+            }
+            viewModel.IsPasteEditorOpen = true;
+            BulkPasteInput.Focus();
+            // 仅在用户点「粘贴链接」后读取剪贴板。编辑内容未提交时，收起再打开也不会被覆盖。
+            if (!string.IsNullOrWhiteSpace(BulkPasteInput.Text)) return;
+            try { BulkPasteInput.Paste(); }
+            catch (System.Runtime.InteropServices.ExternalException) { /* 可继续手动输入 */ }
+        };
+        CancelPasteButton.Click += (_, _) => viewModel.IsPasteEditorOpen = false;
+        PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != System.Windows.Input.Key.Escape) return;
+            if (ExpandLogs.IsChecked == true) ExpandLogs.IsChecked = false;
+            else if (viewModel.IsPasteEditorOpen) viewModel.IsPasteEditorOpen = false;
+            else return;
+            args.Handled = true;
+        };
         PendingRowContextMenu.Attach(PendingLinksGrid, viewModel.Import.SetSelectedRows);
     }
 }
@@ -135,6 +162,13 @@ internal sealed class WorkspaceLogAutoScroll
     private readonly INotifyCollectionChanged logs;
     private bool subscribed;
     private DispatcherOperation? pendingScroll;
+    private bool enabled = true;
+
+    public void SetEnabled(bool value)
+    {
+        enabled = value;
+        if (enabled) ScheduleScrollToLatest();
+    }
 
     public WorkspaceLogAutoScroll(UserControl owner, ListBox list, INotifyCollectionChanged logs)
     {
@@ -150,6 +184,7 @@ internal sealed class WorkspaceLogAutoScroll
         subscribed = true;
         logs.CollectionChanged += OnLogsChanged;
         list.IsVisibleChanged += OnListIsVisibleChanged;
+        if (list.IsVisible) ScheduleScrollToLatest();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -174,7 +209,7 @@ internal sealed class WorkspaceLogAutoScroll
 
     private void ScheduleScrollToLatest()
     {
-        if (!subscribed || list.Items.Count == 0 ||
+        if (!enabled || !subscribed || list.Items.Count == 0 ||
             list.Dispatcher.HasShutdownStarted || list.Dispatcher.HasShutdownFinished ||
             (!list.IsVisible && PresentationSource.FromVisual(list) is not null)) return;
         if (pendingScroll?.Status == DispatcherOperationStatus.Pending) return;
@@ -183,7 +218,7 @@ internal sealed class WorkspaceLogAutoScroll
             pendingScroll = list.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 pendingScroll = null;
-                if (!subscribed || list.Items.Count == 0 ||
+                if (!enabled || !subscribed || list.Items.Count == 0 ||
                     list.Dispatcher.HasShutdownStarted || list.Dispatcher.HasShutdownFinished ||
                     (!list.IsVisible && PresentationSource.FromVisual(list) is not null)) return;
                 try

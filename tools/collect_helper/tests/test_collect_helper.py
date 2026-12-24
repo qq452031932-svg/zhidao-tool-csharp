@@ -111,6 +111,7 @@ class ProtocolTests(unittest.TestCase):
             lambda f: f.update(keywords=[]),
             lambda f: f.update(keywords=["  ", ""]),
             lambda f: f.update(accounts=[]),
+            lambda f: f.update(accounts=[], guest=True),
             lambda f: f.update(accounts=[{"name": "无凭据"}]),
             lambda f: f.update(count=-1),
         ):
@@ -335,10 +336,14 @@ class ProcessTests(unittest.TestCase):
     """真正把助手当子进程驱动一遍，验证信道本身。"""
 
     def _launch(self):
-        return subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, str(HELPER_ROOT / "main.py")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", bufsize=1)
+        self.addCleanup(process.wait, timeout=10)
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            self.addCleanup(pipe.close)
+        return process
 
     def test_handshake_validation_and_clean_exit(self):
         process = self._launch()
@@ -508,6 +513,7 @@ class RealWorkerIntegrationTests(unittest.TestCase):
         items = channel.all("item")
         self.assertEqual(len(words), len(items), "两个关键词各应采到一条")
         self.assertCountEqual(words, [item["name"] for item in items])
+        self.assertCountEqual(words, [item["keyword"] for item in items])
         for item in items:
             self.assertTrue(item["link"].startswith("https://pan.baidu.com/s/"), item["link"])
             self.assertEqual("8k2m", item["pwd"])

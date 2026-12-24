@@ -187,7 +187,7 @@ public sealed class CreateBatchService
                 draft.BatchJobId,
                 validated.Session.ColumnMappingFingerprint,
                 now,
-                JsonSerializer.Serialize(BatchConfirmationSummarySnapshot.From(preview), SummaryJsonOptions)),
+                JsonSerializer.Serialize(BatchConfirmationSummarySnapshot.From(preview) with { Exclusions = draft.Exclusions, Promotions = draft.Promotions }, SummaryJsonOptions)),
                 cancellationToken).ConfigureAwait(false);
             if (!await unit.Imports.TryFinalizeBatchCreationAsync(
                     validated.Session, draft.BatchJobId, now, cancellationToken).ConfigureAwait(false))
@@ -397,6 +397,11 @@ internal sealed record BatchConfirmationSummarySnapshot(
     bool DirectBackground = false,
     int MaxConcurrency = 1)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BatchFilePlan? Exclusions { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PromotionPlan[]? Promotions { get; init; }
+
     public static BatchConfirmationSummarySnapshot From(BatchConfirmationSummary value) => new(
         1,
         value.ImportSessionId,

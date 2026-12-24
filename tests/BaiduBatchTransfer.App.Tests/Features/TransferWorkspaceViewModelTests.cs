@@ -514,18 +514,16 @@ public sealed class TransferWorkspaceViewModelTests
         Assert.DoesNotContain("precheck", fixture.Events);
         Assert.Null(fixture.ViewModel.CreatedBatchJobId);
         Assert.Equal("软件尚未激活，操作未开始。请在「设置中心 → 软件授权」中激活后重试。", fixture.ViewModel.StatusMessage);
-        // 未激活只写一行日志就返回。用户停在"待处理链接"上看不到任何变化，会以为
-        // 任务正在跑，然后一直等下去。必须把运行日志顶到前台。
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.PendingLinksTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Contains(fixture.ViewModel.Logs, row => row.Message.Contains("尚未激活", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task StartingATransferCollapsesTheConfigurationPanel()
     {
-        // 展开时配置区占掉大半屏，下方表格只剩三四行。任务一旦开始，
-        // 配置就不能再改了（CanEditConfiguration 会把整个面板禁用），留着只是挡着结果。
         using var fixture = Fixture.Valid();
-        Assert.True(fixture.ViewModel.IsConfigurationExpanded);
+        Assert.False(fixture.ViewModel.IsConfigurationExpanded);
+        fixture.ViewModel.IsConfigurationExpanded = true;
 
         await fixture.ViewModel.StartAsync();
 
@@ -535,25 +533,23 @@ public sealed class TransferWorkspaceViewModelTests
     [Fact]
     public async Task ABlockedStartStillCollapsesTheConfigurationPanel()
     {
-        // 未激活这类早退也要收起：同一次点击已经把界面切到了运行日志，
-        // 配置区还撑在上面的话，用户恰恰看不到那行告诉他为什么没跑的日志。
         using var fixture = Fixture.Valid(licenseGate: new RecordingLicenseGate(isAuthorized: false));
 
+        fixture.ViewModel.IsConfigurationExpanded = true;
         await fixture.ViewModel.StartAsync();
 
         Assert.False(fixture.ViewModel.IsConfigurationExpanded);
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.PendingLinksTabIndex, fixture.ViewModel.SelectedDataTabIndex);
     }
 
     [Fact]
     public void TheConfigurationPanelBindsItsExpandedStateToTheViewModel()
     {
-        // 写死 IsExpanded="True" 的话，ViewModel 里的自动收起根本传不到界面上。
         var path = Path.Combine(FindRepositoryRoot(), "src", "BaiduBatchTransfer.App", "Features", "Transfers", "TransferWorkspaceView.xaml");
         var document = XDocument.Load(path);
-        var expander = document.Descendants().Single(element => element.Name.LocalName == "Expander" &&
+        var expander = document.Descendants().Single(element => element.Name.LocalName == "ToggleButton" &&
             (string?)element.Attribute(XNamespace.Get("http://schemas.microsoft.com/winfx/2006/xaml") + "Name") == "ConfigurationExpander");
-        Assert.Equal("{Binding IsConfigurationExpanded, Mode=TwoWay}", (string?)expander.Attribute("IsExpanded"));
+        Assert.Equal("{Binding IsConfigurationExpanded, Mode=TwoWay}", (string?)expander.Attribute("IsChecked"));
     }
 
     [Fact]
@@ -595,11 +591,11 @@ public sealed class TransferWorkspaceViewModelTests
 
         Assert.Equal(0, presented);
         Assert.Null(fixture.ViewModel.CreatedBatchJobId);
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.PendingLinksTabIndex, fixture.ViewModel.SelectedDataTabIndex);
     }
 
     [Fact]
-    public async Task ASuccessfulStartKeepsTheRunLogVisibleThroughResultInitialization()
+    public async Task SuccessfulStartShowsResultsAndRefreshRespectsManualTabChoice()
     {
         using var fixture = Fixture.Valid();
         fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
@@ -607,14 +603,31 @@ public sealed class TransferWorkspaceViewModelTests
         await fixture.ViewModel.StartAsync();
 
         Assert.NotNull(fixture.ViewModel.CreatedBatchJobId);
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.ResultsTabIndex, fixture.ViewModel.SelectedDataTabIndex);
         await fixture.RunPanel.Results.InitializeAsync(fixture.ViewModel.CreatedBatchJobId!.Value);
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.ResultsTabIndex, fixture.ViewModel.SelectedDataTabIndex);
 
         // A manual choice remains in effect during subsequent refreshes.
-        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.ResultsTabIndex;
+        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
         await fixture.RunPanel.Results.RefreshAsync();
-        Assert.Equal(TransferWorkspaceViewModel.ResultsTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.PendingLinksTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+    }
+
+    [Fact]
+    public async Task SwitchingBatchesHidesThePreviousLinksUntilTheNewResultsLoad()
+    {
+        using var fixture = Fixture.Valid();
+        var previous = Guid.NewGuid();
+        await fixture.RunPanel.ActivateBatchAsync(previous);
+        Assert.True(fixture.ViewModel.ResultsMatchBatch);
+        var next = Guid.NewGuid();
+        fixture.RunPanel.PresentBatch(next);
+        Assert.Equal(previous, fixture.RunPanel.Results.BatchJobId);
+        Assert.False(fixture.ViewModel.ResultsMatchBatch);
+        await fixture.RunPanel.Results.InitializeAsync(next);
+        Assert.True(fixture.ViewModel.ResultsMatchBatch);
+        fixture.RunPanel.Results.Reset();
+        Assert.False(fixture.ViewModel.ResultsMatchBatch);
     }
 
     [Fact]
@@ -622,7 +635,7 @@ public sealed class TransferWorkspaceViewModelTests
     {
         using var fixture = Fixture.Valid();
         await fixture.ViewModel.StartAsync();
-        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.RunLogTabIndex;
+        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
 
         await fixture.RunPanel.Results.InitializeAsync(Guid.NewGuid());
 
@@ -634,15 +647,15 @@ public sealed class TransferWorkspaceViewModelTests
     {
         using var fixture = Fixture.Valid();
         await fixture.ViewModel.StartAsync();
-        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.RunLogTabIndex;
+        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
 
         await fixture.RunPanel.LoadSelectedBatchAsync();
 
         Assert.Equal(TransferWorkspaceViewModel.ResultsTabIndex, fixture.ViewModel.SelectedDataTabIndex);
-        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.RunLogTabIndex;
+        fixture.ViewModel.SelectedDataTabIndex = TransferWorkspaceViewModel.PendingLinksTabIndex;
         fixture.ViewModel.Close();
         await fixture.RunPanel.LoadSelectedBatchAsync();
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.PendingLinksTabIndex, fixture.ViewModel.SelectedDataTabIndex);
     }
 
     [Fact]
@@ -999,6 +1012,32 @@ public sealed class TransferWorkspaceViewModelTests
         });
     }
 
+    [Fact]
+    public void DisablingAutoScrollCancelsPendingJumpAndReenablingCatchesUp()
+    {
+        RunLogScrollOnSta((owner, list, source, pump) =>
+        {
+            var scroll = owner.Tag!;
+            void Enable(bool value) => scroll.GetType().GetMethod("SetEnabled")!.Invoke(scroll, [value]);
+            var targets = new List<object>();
+            list.AddHandler(FrameworkElement.RequestBringIntoViewEvent, new RequestBringIntoViewEventHandler((_, args) =>
+            {
+                if (args.TargetObject is ListBoxItem item) targets.Add(item.Content);
+                args.Handled = true;
+            }), true);
+            owner.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            source.Add("切换前");
+            Enable(false);
+            source.Add("暂停查看");
+            pump();
+            Assert.Empty(targets);
+            Enable(true);
+            pump();
+            Assert.NotEmpty(targets);
+            Assert.All(targets, item => Assert.Equal("暂停查看", item));
+        });
+    }
+
     private static void RunLogScrollOnSta(Action<UserControl, ListBox, ScrollLogSource, Action> test)
     {
         var behaviorType = typeof(TransferWorkspaceView).Assembly.GetType(
@@ -1023,7 +1062,7 @@ public sealed class TransferWorkspaceViewModelTests
                 list.Measure(new Size(200, 80));
                 list.Arrange(new Rect(0, 0, 200, 80));
                 list.UpdateLayout();
-                _ = Activator.CreateInstance(behaviorType!, owner, list, source);
+                owner.Tag = Activator.CreateInstance(behaviorType!, owner, list, source);
                 // The ItemsSource observer is unrelated to the behavior's direct lifecycle subscription.
                 source.IgnoreExistingSubscribers();
                 test(owner, list, source, () =>
@@ -1112,7 +1151,7 @@ public sealed class TransferWorkspaceViewModelTests
         Assert.NotNull(fixture.ViewModel.CreatedBatchJobId);
         Assert.Equal("已进入任务", included.DisplayDispositionText);
         Assert.Null(excluded.RuntimeStatusText);
-        Assert.Equal(TransferWorkspaceViewModel.RunLogTabIndex, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(TransferWorkspaceViewModel.ResultsTabIndex, fixture.ViewModel.SelectedDataTabIndex);
         var later = new ImportPreviewRow(Guid.NewGuid(), 3, "url", null, null, "就绪", null, "Ready");
         fixture.Import.Rows.Add(later);
         Assert.Null(later.RuntimeStatusText);
@@ -1532,7 +1571,7 @@ public sealed class TransferWorkspaceViewModelTests
     }
 
     [Fact]
-    public void RuntimeLogTabHeaderPlacesAccessibleClearButtonBesideRecentLimit()
+    public void PermanentLogHeaderKeepsClearAutoScrollAndRetentionHint()
     {
         var path = Path.Combine(FindRepositoryRoot(), "src", "BaiduBatchTransfer.App", "Features", "Transfers", "TransferWorkspaceView.xaml");
         var document = XDocument.Load(path);
@@ -1543,7 +1582,8 @@ public sealed class TransferWorkspaceViewModelTests
 
         Assert.Equal("清空日志", (string?)button.Attribute("Content"));
         Assert.Equal("清空运行日志", (string?)button.Attribute("AutomationProperties.Name"));
-        Assert.Contains(header.Elements(), element => (string?)element.Attribute("Text") == "最近 100 条");
+        Assert.Contains(header.Elements(), element => (string?)element.Attribute("Content") == "自动滚动");
+        Assert.Contains(header.Parent!.Elements(), element => (string?)element.Attribute("ToolTip") == "保留最近 100 条");
     }
 
     [Fact]
@@ -1609,18 +1649,15 @@ public sealed class TransferWorkspaceViewModelTests
     }
 
     [Fact]
-    public void SelectedDataTabIndexAcceptsThreeWorkspaceViewsAndRejectsOutOfRangeValues()
+    public void SelectedDataTabIndexAcceptsOnlyPendingAndResultsBecauseLogsAreAlwaysVisible()
     {
         using var fixture = Fixture.Create();
-
+        fixture.ViewModel.SelectedDataTabIndex = 1;
+        Assert.Equal(1, fixture.ViewModel.SelectedDataTabIndex);
         fixture.ViewModel.SelectedDataTabIndex = 2;
-        Assert.Equal(2, fixture.ViewModel.SelectedDataTabIndex);
-
-        fixture.ViewModel.SelectedDataTabIndex = 3;
-        Assert.Equal(2, fixture.ViewModel.SelectedDataTabIndex);
-
+        Assert.Equal(1, fixture.ViewModel.SelectedDataTabIndex);
         fixture.ViewModel.SelectedDataTabIndex = -1;
-        Assert.Equal(2, fixture.ViewModel.SelectedDataTabIndex);
+        Assert.Equal(1, fixture.ViewModel.SelectedDataTabIndex);
     }
 
     [Fact]
@@ -2156,7 +2193,7 @@ public sealed class TransferWorkspaceViewModelTests
         Assert.Equal("https://pan.baidu.com/s/edited", fixture.ImportWorkflow.SavedUrl);
         Assert.Equal("c3d4", fixture.ImportWorkflow.SavedCode);
         Assert.DoesNotContain("创建任务", fixture.Dialog.LastConfirmationMessage, StringComparison.Ordinal);
-        Assert.Equal([TransferWorkspaceViewModel.RunLogTabIndex], selectedTabs);
+        Assert.Equal([TransferWorkspaceViewModel.ResultsTabIndex], selectedTabs);
     }
 
     [Fact]
@@ -2824,7 +2861,7 @@ public sealed class TransferWorkspaceViewModelTests
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains("TransferToolbar", namedSections);
         Assert.Contains("TransferDataRegion", namedSections);
-        Assert.DoesNotContain("TransferLogRegion", namedSections);
+        Assert.Contains("TransferLogRegion", namedSections);
         Assert.DoesNotContain("ToolbarActionWrap", namedSections);
 
         var rows = content.Elements()
@@ -2832,7 +2869,7 @@ public sealed class TransferWorkspaceViewModelTests
             .Elements()
             .Select(element => (string?)element.Attribute("Height"))
             .ToArray();
-        Assert.Equal(new string?[] { "Auto", "*" }, rows);
+        Assert.Equal(new string?[] { "Auto", "*", "0.56*" }, rows);
 
         var toolbar = content.Descendants()
             .Single(element => (string?)element.Attribute(xNamespace + "Name") == "TransferToolbar");
@@ -2840,7 +2877,7 @@ public sealed class TransferWorkspaceViewModelTests
         Assert.Equal("{Binding CanEditConfiguration}", (string?)toolbar.Attribute("IsEnabled"));
 
         Assert.Contains("Command=\"{Binding Import.ImportTextCommand}\"", xaml, StringComparison.Ordinal);
-        var pasteInput = toolbar.Descendants()
+        var pasteInput = content.Descendants()
             .Single(element => element.Name.LocalName == "TextBox" &&
                 ((string?)element.Attribute("Text"))?.Contains("Import.TextContent", StringComparison.Ordinal) == true);
         Assert.Equal("True", (string?)pasteInput.Attribute("AcceptsReturn"));
@@ -2873,7 +2910,8 @@ public sealed class TransferWorkspaceViewModelTests
             (string?)element.Attribute(xNamespace + "Name") == "ToolbarActionWrap");
         Assert.DoesNotContain("Wizard.ApplyEqualAllocationCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Wizard.OverrideExcelMappingsCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("x:Name=\"ResultsHost\"", xaml, StringComparison.Ordinal);
+        var resultHost = content.Descendants().Single(element => (string?)element.Attribute(xNamespace + "Name") == "ResultsHost");
+        Assert.Contains("ResultsMatchBatch", (string?)resultHost.Attribute("Visibility"));
         Assert.DoesNotContain("Height=\"245\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("MinHeight=\"220\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Style=\"{StaticResource DenseDataGridStyle}\"", xaml, StringComparison.Ordinal);
@@ -2881,45 +2919,31 @@ public sealed class TransferWorkspaceViewModelTests
         Assert.Contains("SelectedIndex=\"{Binding SelectedDataTabIndex}\"", xaml, StringComparison.Ordinal);
         var dataRegion = content.Descendants()
             .Single(element => (string?)element.Attribute(xNamespace + "Name") == "TransferDataRegion");
-        var dataGrid = Assert.Single(dataRegion.Elements());
-        Assert.Equal("Grid", dataGrid.Name.LocalName);
-        var dataTabs = Assert.Single(dataGrid.Elements());
-        Assert.Equal("TabControl", dataTabs.Name.LocalName);
-        var tabTemplate = Assert.Single(dataTabs.Descendants(), element =>
-            element.Name.LocalName == "ControlTemplate" && (string?)element.Attribute("TargetType") == "TabControl");
-        var dataToolbar = tabTemplate.Descendants().Single(element =>
-            (string?)element.Attribute(xNamespace + "Name") == "DataViewToolbar");
-        Assert.Contains(dataToolbar.Descendants(), element =>
+        var dataTabs = Assert.Single(dataRegion.Descendants(), e => e.Name.LocalName == "TabControl");
+        Assert.Contains(dataTabs.Descendants(), element =>
             (string?)element.Attribute("Text") == "{Binding Import.StatisticsText}");
-        Assert.Contains(dataToolbar.Descendants(), element => element.Name.LocalName == "TabPanel" &&
-            (string?)element.Attribute("IsItemsHost") == "True");
-        Assert.Contains(dataToolbar.Descendants(), element =>
+        Assert.Contains(toolbar.Descendants(), element =>
             (string?)element.Attribute(xNamespace + "Name") == "AccountModeSelectors");
-        Assert.DoesNotContain(dataRegion.Descendants(), element => element.Name.LocalName == "TextBlock" &&
-            (string?)element.Attribute("Text") is "资源数据" or "运行日志");
-        var tabStyle = Assert.Single(dataTabs.Descendants(), element =>
-            element.Name.LocalName == "Style" && (string?)element.Attribute("TargetType") == "TabItem");
-        Assert.Contains(tabStyle.Descendants(), element => element.Name.LocalName == "ControlTemplate" &&
-            (string?)element.Attribute("TargetType") == "TabItem");
-        var selectedTabTrigger = tabStyle.Descendants().Single(element => element.Name.LocalName == "Trigger" &&
-            (string?)element.Attribute("Property") == "IsSelected" && (string?)element.Attribute("Value") == "True");
-        Assert.Contains(selectedTabTrigger.Elements(), element =>
-            (string?)element.Attribute("Property") == "Foreground" && (string?)element.Attribute("Value") == "{StaticResource BrandBrush}");
-        Assert.Contains(selectedTabTrigger.Elements(), element =>
-            (string?)element.Attribute("Property") == "Background" && (string?)element.Attribute("Value") == "{StaticResource BrandSoftBrush}");
+        Assert.Contains(dataTabs.Descendants(), element =>
+            (string?)element.Attribute("Text") == "{Binding RunPanel.Results.ProgressText}");
+        Assert.Contains(dataTabs.Descendants(), element =>
+            (string?)element.Attribute(xNamespace + "Name") == "ShowPendingButton");
+        Assert.Contains(dataTabs.Descendants(), element =>
+            (string?)element.Attribute(xNamespace + "Name") == "ShowResultsButton");
         var tabHeaders = dataRegion.Descendants()
             .Where(element => element.Name.LocalName == "TabItem")
             .Select(element => (string?)element.Attribute("Header"))
             .ToArray();
-        Assert.Equal(new string?[] { "待处理链接", "处理结果", "运行日志" }, tabHeaders);
+        Assert.Equal(new string?[] { "待处理链接", "处理结果" }, tabHeaders);
         Assert.Contains(dataRegion.Descendants(),
             element => (string?)element.Attribute(xNamespace + "Name") == "ResultsHost");
 
-        Assert.Contains(dataRegion.Descendants(), element =>
+        var logRegion = content.Elements().Single(element => (string?)element.Attribute(xNamespace + "Name") == "TransferLogRegion");
+        Assert.Contains(logRegion.Descendants(), element =>
             element.Name.LocalName == "ListBox" &&
             (string?)element.Attribute("ItemsSource") == "{Binding Logs}" &&
             (string?)element.Attribute("VirtualizingPanel.VirtualizationMode") == "Recycling");
-        Assert.Contains(dataRegion.Descendants(), element =>
+        Assert.Contains(logRegion.Descendants(), element =>
             (string?)element.Attribute(xNamespace + "Name") == "TransferStatusLiveRegion");
         Assert.Contains("Text=\"{Binding LocalTimestamp, StringFormat={}{0:HH:mm:ss}}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Text=\"{Binding LevelText}\"", xaml, StringComparison.Ordinal);
@@ -2996,7 +3020,7 @@ public sealed class TransferWorkspaceViewModelTests
                 view.Arrange(new Rect(available));
                 view.UpdateLayout();
 
-                var children = toolbar.Children.OfType<FrameworkElement>().ToArray();
+                var children = toolbar.Children.OfType<Button>().Where(item => item.Visibility == Visibility.Visible).ToArray();
                 Assert.NotEmpty(children);
                 var tops = children.Select(child => child.TransformToAncestor(toolbar)
                     .Transform(new Point()).Y).ToArray();
@@ -3008,12 +3032,13 @@ public sealed class TransferWorkspaceViewModelTests
                         .Transform(new Point(child.ActualWidth, 0)).X;
                     Assert.InRange(right, 1, toolbar.ActualWidth + 1);
                 }
+                var editor = Assert.IsType<Border>(view.FindName("PasteEditor"));
+                Assert.Equal(Visibility.Collapsed, editor.Visibility);
+                fixture.ViewModel.IsPasteEditorOpen = true;
+                view.UpdateLayout();
                 var pasteInput = Assert.IsType<TextBox>(view.FindName("BulkPasteInput"));
-                Assert.InRange(Math.Abs(pasteInput.ActualWidth - toolbar.ActualWidth), 0, 1);
-                Console.WriteLine($"836px workspace: toolbar {toolbar.ActualWidth:N1}x{toolbar.ActualHeight:N1}px, " +
-                    $"children desired widths {string.Join(", ", children.Select(child => child.DesiredSize.Width.ToString("N1")))}px, " +
-                    $"tops {string.Join(", ", tops)}px, " +
-                    $"paste input {pasteInput.ActualWidth:N1}px.");
+                Assert.True(pasteInput.ActualWidth >= toolbar.ActualWidth - 2);
+                Assert.True(pasteInput.ActualHeight >= 2 * pasteInput.FontSize);
             }
             catch (Exception exception)
             {
@@ -3060,6 +3085,7 @@ public sealed class TransferWorkspaceViewModelTests
 
                 using var fixture = Fixture.Valid();
                 fixture.ViewModel.MaxConcurrency = 2;
+                fixture.ViewModel.IsConfigurationExpanded = true;
                 var view = Assert.IsType<UserControl>(XamlReader.Parse(xaml));
                 view.DataContext = fixture.ViewModel;
                 view.FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI");
@@ -3179,50 +3205,41 @@ public sealed class TransferWorkspaceViewModelTests
                 Assert.InRange(toolbarBottom, toolbarTop + 1, available.Height);
                 Assert.True(startButton.ActualWidth > 0);
                 Assert.True(dataRegion.ActualHeight >= 80);
-                Assert.True(RightEdgeWithin(startButton, toolbar));
-                Assert.True(resultDirectoryInput.ActualWidth > 0);
-                Assert.True(pasteInput.ActualHeight >= pasteInput.FontSize * 2,
-                    $"批量粘贴输入框只有 {pasteInput.ActualHeight:N1}px，无法提供两行可用高度。");
-                Assert.True(pasteInput.ActualWidth >= 300);
+                Assert.True(RightEdgeWithin(startButton, dataRegion));
                 var pendingGrid = FindPendingLinksGrid(dataRegion);
-                Assert.True(pendingGrid.ActualHeight >= 68,
-                    $"待处理表格只有 {pendingGrid.ActualHeight:N1}px，无法同时显示表头和一条数据。");
-                Assert.True(dataRegion.ActualHeight >= 80);
-                Assert.True(RightEdgeWithin(startButton, toolbar));
-                Assert.True(RightEdgeWithin(resultDirectoryInput, toolbar));
-                var configurationToolbar = Assert.IsType<WrapPanel>(view.FindName("TopConfigurationToolbar"));
-                var configurationChildren = configurationToolbar.Children.OfType<FrameworkElement>().ToArray();
-                var configurationRows = configurationChildren.Select(child => Math.Round(
-                    child.TransformToAncestor(configurationToolbar).Transform(new Point()).Y)).Distinct().Count();
-                Assert.InRange(configurationRows, 1, 2);
-                Assert.All(configurationChildren, child => Assert.True(RightEdgeWithin(child, configurationToolbar)));
-                Assert.InRange(Math.Abs(pasteInput.ActualWidth - configurationToolbar.ActualWidth), 0, 1);
-                Console.WriteLine($"716px workspace: toolbar {configurationToolbar.ActualWidth:N1}x{configurationToolbar.ActualHeight:N1}px, " +
-                    $"{configurationRows} rows, tops {string.Join(", ", configurationChildren.Select(child => child.TransformToAncestor(configurationToolbar).Transform(new Point()).Y))}px, " +
-                    $"paste input {pasteInput.ActualWidth:N1}px.");
-                var dataTabs = Assert.IsType<TabControl>(Assert.IsType<Grid>(dataRegion.Child).Children[0]);
-                var dataToolbar = Assert.IsType<Grid>(dataTabs.Template.FindName("DataViewToolbar", dataTabs));
-                var accountModes = Assert.IsType<StackPanel>(dataTabs.Template.FindName("AccountModeSelectors", dataTabs));
-                Assert.InRange(dataToolbar.ActualHeight, 1, 36);
-                Assert.True(RightEdgeWithin(dataToolbar, dataRegion));
-                Assert.True(RightEdgeWithin(accountModes, dataToolbar));
-                foreach (TabItem tab in dataTabs.Items)
-                {
-                    Assert.True(tab.ActualWidth > 0);
-                    Assert.True(RightEdgeWithin(tab, dataToolbar));
-                }
-                var statistics = Assert.Single(dataToolbar.Children.OfType<TextBlock>());
-                Assert.True(statistics.ActualWidth >= 60);
-                Assert.Equal(fixture.Import.StatisticsText, statistics.ToolTip);
-                dataTabs.SelectedIndex = 2;
-                view.Measure(available);
-                view.Arrange(new Rect(available));
-                view.UpdateLayout();
+                Assert.True(pendingGrid.ActualHeight >= 68);
+                var logRegion = Assert.IsType<Border>(view.FindName("TransferLogRegion"));
                 var logs = Assert.IsType<ListBox>(view.FindName("TransferLogsList"));
-                var selectedContent = Assert.IsType<ContentPresenter>(dataTabs.Template.FindName("PART_SelectedContentHost", dataTabs));
-                Assert.Same(Assert.IsType<TabItem>(dataTabs.Items[2]).Content, selectedContent.Content);
-                Assert.True(logs.ActualHeight >= pendingGrid.ActualHeight);
-                Assert.Equal(2, fixture.ViewModel.SelectedDataTabIndex);
+                Assert.True(logs.ActualHeight >= 90);
+                var originalHeight = logRegion.ActualHeight;
+                var configurationToolbar = Assert.IsType<WrapPanel>(view.FindName("TopConfigurationToolbar"));
+                Assert.All(configurationToolbar.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible),
+                    c => Assert.True(RightEdgeWithin(c, configurationToolbar)));
+
+                fixture.ViewModel.IsConfigurationExpanded = true;
+                view.UpdateLayout();
+                Assert.True(resultDirectoryInput.ActualWidth > 0);
+                Assert.True(RightEdgeWithin(resultDirectoryInput, toolbar));
+                Assert.True(logs.ActualHeight >= 90);
+                fixture.ViewModel.IsConfigurationExpanded = false;
+                fixture.ViewModel.IsPasteEditorOpen = true;
+                view.UpdateLayout();
+                Assert.True(pasteInput.ActualWidth >= 300);
+                Assert.True(pasteInput.ActualHeight >= pasteInput.FontSize * 2);
+                Assert.True(logs.ActualHeight >= 90);
+                fixture.ViewModel.IsPasteEditorOpen = false;
+                var dataTabs = Assert.IsType<TabControl>(Assert.IsType<Grid>(dataRegion.Child).Children[0]);
+                dataTabs.SelectedIndex = 1;
+                view.UpdateLayout();
+                Assert.Equal(1, fixture.ViewModel.SelectedDataTabIndex);
+                Assert.Equal(originalHeight, logRegion.ActualHeight);
+                var expand = Assert.IsType<System.Windows.Controls.Primitives.ToggleButton>(view.FindName("ExpandLogs"));
+                expand.IsChecked = true;
+                view.UpdateLayout();
+                Assert.True(logRegion.ActualHeight >= available.Height - 2);
+                expand.IsChecked = false;
+                view.UpdateLayout();
+                Assert.Equal(originalHeight, logRegion.ActualHeight);
 
                 static bool RightEdgeWithin(FrameworkElement element, FrameworkElement ancestor)
                 {
@@ -3275,6 +3292,8 @@ public sealed class TransferWorkspaceViewModelTests
                 xaml = xaml.Insert(openingTagEnd + 1, resources);
 
                 var view = Assert.IsType<UserControl>(XamlReader.Parse(xaml));
+                using var fixture = Fixture.Valid();
+                view.DataContext = fixture.ViewModel;
                 var dataRegion = Assert.IsType<Border>(view.FindName("TransferDataRegion"));
                 var pasteInput = Assert.IsType<TextBox>(view.FindName("BulkPasteInput"));
 
@@ -3287,15 +3306,17 @@ public sealed class TransferWorkspaceViewModelTests
                 var pendingGrid = FindPendingLinksGrid(dataRegion);
                 Assert.True(pendingGrid.ActualHeight >= 68,
                     $"待处理表格只有 {pendingGrid.ActualHeight:N1}px，无法同时显示表头和一条数据。");
-                Assert.True(pasteInput.ActualHeight >= pasteInput.FontSize * 2);
+                var logRegion = Assert.IsType<Border>(view.FindName("TransferLogRegion"));
+                var compactLogHeight = logRegion.ActualHeight;
 
                 var tall = new Size(716, 740);
                 view.Measure(tall);
                 view.Arrange(new Rect(tall));
                 view.UpdateLayout();
 
-                Assert.True(dataRegion.ActualHeight >= compactDataHeight + 200,
-                    $"视口增加 240px 后，主区仅从 {compactDataHeight:N1}px 增至 {dataRegion.ActualHeight:N1}px。");
+                Assert.True(dataRegion.ActualHeight >= compactDataHeight + 145);
+                Assert.True(logRegion.ActualHeight > compactLogHeight);
+                Assert.True(logRegion.ActualHeight <= 232);
             }
             catch (Exception exception)
             {
@@ -3470,7 +3491,8 @@ public sealed class TransferWorkspaceViewModelTests
         var regionGrid = Assert.IsType<Grid>(dataRegion.Child);
         var tabs = Assert.Single(regionGrid.Children.OfType<TabControl>());
         var pendingTab = tabs.Items.OfType<TabItem>().First();
-        return Assert.Single(Assert.IsType<Grid>(pendingTab.Content).Children.OfType<DataGrid>());
+        var grid = Assert.Single(Assert.IsType<DockPanel>(pendingTab.Content).Children.OfType<Grid>());
+        return Assert.Single(grid.Children.OfType<DataGrid>());
     }
 
     [Fact]

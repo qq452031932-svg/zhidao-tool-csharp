@@ -1,0 +1,193 @@
+<UserControl x:Class="BaiduBatchTransfer.App.Features.Statistics.StatisticsView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Loaded="OnLoaded" Unloaded="OnUnloaded">
+ <UserControl.Resources>
+  <DataTemplate x:Key="OpenShareTemplate">
+   <StackPanel x:Name="Actions" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+    <Button Content="近5天" Click="OpenHistory" Style="{StaticResource SecondaryButtonStyle}" FontSize="12"
+            Padding="5,1" Margin="0" MinWidth="0" Height="23" ToolTip="查看这条分享的每日数据"
+            BorderThickness="0" Foreground="{StaticResource BrandBrush}" Background="Transparent"/>
+    <Button x:Name="OpenLink" Content="打开" Click="OpenShare" Style="{StaticResource SecondaryButtonStyle}" FontSize="12"
+            Padding="5,1" Margin="0" MinWidth="0" Height="23" ToolTip="打开分享链接"
+            BorderThickness="0" Foreground="{StaticResource BrandBrush}" Background="Transparent"/>
+   </StackPanel>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding [当前状态]}" Value="历史">
+     <Setter TargetName="OpenLink" Property="IsEnabled" Value="False"/>
+     <Setter TargetName="OpenLink" Property="Opacity" Value="0.4"/>
+    </DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style x:Key="Hint" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="PageChoice" TargetType="RadioButton">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="RadioButton">
+     <Border x:Name="Surface" Padding="14,7" CornerRadius="5" Background="Transparent">
+      <ContentPresenter VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource ElevatedBrush}"/></Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="Surface" Property="Background" Value="{StaticResource BrandSoftBrush}"/>
+       <Setter Property="Foreground" Value="{StaticResource BrandBrush}"/>
+       <Setter Property="FontWeight" Value="SemiBold"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Tab" TargetType="ListBoxItem">
+   <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="ListBoxItem">
+     <Border x:Name="TabSurface" CornerRadius="5" Background="Transparent" Padding="3,7" Margin="1,0">
+      <TextBlock Text="{Binding Title}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabSurface" Property="Background" Value="{StaticResource ElevatedBrush}"/></Trigger>
+      <Trigger Property="IsSelected" Value="True">
+       <Setter TargetName="TabSurface" Property="Background" Value="{StaticResource BrandSoftBrush}"/>
+       <Setter Property="Foreground" Value="{StaticResource BrandBrush}"/><Setter Property="FontWeight" Value="SemiBold"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
+  </Style>
+  <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+   <Setter Property="Padding" Value="9,4"/><Setter Property="MinHeight" Value="30"/>
+  </Style>
+  <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+   <Setter Property="Padding" Value="9,3"/>
+  </Style>
+ </UserControl.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+  <Border Style="{StaticResource BorderedPanelStyle}" Padding="6" Margin="0,0,0,8">
+   <DockPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+     <RadioButton x:Name="OverviewPage" Content="统计总览" Style="{StaticResource PageChoice}" IsChecked="True" Checked="SwitchPage"/>
+     <RadioButton x:Name="SharesPage" Content="分享明细" Style="{StaticResource PageChoice}" Checked="SwitchPage"/>
+    </StackPanel>
+    <TextBlock x:Name="SyncStatus" Style="{StaticResource Hint}" HorizontalAlignment="Right"
+               TextTrimming="CharacterEllipsis" Margin="6,0,8,0" AutomationProperties.LiveSetting="Polite"/>
+   </DockPanel>
+  </Border>
+  <DockPanel Grid.Row="1" x:Name="HistoryPanel" Visibility="Collapsed">
+   <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+    <Button Content="‹ 返回明细" Click="BackToDetails" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0"/>
+    <TextBlock x:Name="HistoryTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+               ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+   </DockPanel>
+   <ContentControl x:Name="AccountDetails"/>
+  </DockPanel>
+ <ScrollViewer Grid.Row="1" x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+ <Grid x:Name="ReportLayout" MinHeight="559" Height="{Binding ViewportHeight,ElementName=Viewport}">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="0.85*" MinHeight="145" MaxHeight="254"/>
+   <RowDefinition Height="1.45*" MinHeight="190"/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <Border Style="{StaticResource BorderedPanelStyle}" Padding="12,9" Margin="0,0,0,9">
+   <DockPanel>
+    <Button x:Name="ExportButton" DockPanel.Dock="Right" Content="导出报表" Style="{StaticResource PrimaryButton}"
+            Margin="0" IsEnabled="False" Click="Export" ToolTip="导出当前区间总览及所有明细表"/>
+    <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="刷新数据" Click="Refresh" Style="{StaticResource SecondaryButtonStyle}" ToolTip="同步全部已登录的网盘账号，并更新本机统计"/>
+    <ComboBox x:Name="Period" ItemsSource="{Binding Periods,RelativeSource={RelativeSource AncestorType=UserControl}}" DockPanel.Dock="Left"
+              Width="110" Margin="0,0,12,0" SelectionChanged="ChangePeriod" AutomationProperties.Name="统计日期范围"/>
+    <TextBlock x:Name="Dates" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+    <StackPanel x:Name="CustomDates" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
+     <DatePicker x:Name="StartDate" Width="122" FontSize="13" SelectedDateChanged="CustomChanged" AutomationProperties.Name="开始日期"/>
+     <TextBlock Text="至" VerticalAlignment="Center" Margin="8,0"/>
+     <DatePicker x:Name="EndDate" Width="122" FontSize="13" SelectedDateChanged="CustomChanged" AutomationProperties.Name="结束日期"/>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+  <ItemsControl Grid.Row="1" x:Name="Cards" Margin="-4,0,-4,1">
+   <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+   <ItemsControl.ItemTemplate><DataTemplate>
+    <Border Style="{StaticResource BorderedPanelStyle}" Padding="12,7" Margin="4,0,4,8" ToolTip="{Binding Detail}">
+     <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <StackPanel>
+      <TextBlock Text="{Binding Label}" Style="{StaticResource Hint}"/>
+      <TextBlock Text="{Binding Value}" FontSize="21" FontWeight="SemiBold" Foreground="{Binding Ink}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+     </StackPanel>
+     <Button Grid.Column="1" Content="查看 ›" Click="ShowInvalid" Background="Transparent" BorderThickness="0" Padding="3,0"
+             VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0" MinWidth="0" Height="24"
+             FontSize="12" Foreground="{StaticResource BrandBrush}" Cursor="Hand" ToolTip="查看所有账号当前失效的分享"
+             Visibility="{Binding DrillVisibility}" AutomationProperties.Name="查看失效分享"/>
+     </Grid>
+    </Border>
+   </DataTemplate></ItemsControl.ItemTemplate>
+  </ItemsControl>
+  <Border x:Name="TrendPanel" Grid.Row="2" Style="{StaticResource BorderedPanelStyle}" Padding="13,9" Margin="0,0,0,9">
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel>
+     <ComboBox x:Name="Metric" DockPanel.Dock="Right" Width="124" SelectionChanged="ChangeMetric" AutomationProperties.Name="趋势指标"/>
+     <TextBlock x:Name="ChartTitle" Text="每日趋势" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="15"/>
+     <TextBlock x:Name="PointInfo" Style="{StaticResource Hint}" Margin="15,0,4,0" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <Grid Grid.Row="1" Margin="0,5,0,0">
+     <Canvas x:Name="Chart" ClipToBounds="True" SizeChanged="ResizeChart" Background="Transparent"
+             MouseMove="InspectPoint" MouseLeave="LeaveChart"/>
+     <TextBlock x:Name="ChartMessage" Style="{StaticResource Hint}" HorizontalAlignment="Center" IsHitTestVisible="False"/>
+    </Grid>
+   </Grid>
+  </Border>
+  <Border x:Name="TablePanel" Grid.Row="3" Style="{StaticResource BorderedPanelStyle}" Padding="10,9">
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel x:Name="ShareTools" Visibility="Collapsed" Margin="0,0,0,9">
+     <ComboBox x:Name="AccountFilter" Width="168" Margin="0,0,12,0" DockPanel.Dock="Left"
+               AutomationProperties.Name="筛选网盘账号" SelectionChanged="FilterChanged"
+               ToolTip="{Binding SelectedItem,RelativeSource={RelativeSource Self}}"/>
+     <TextBlock Text="分享标题" Style="{StaticResource Hint}" Margin="0,0,8,0" DockPanel.Dock="Left"/>
+     <Button DockPanel.Dock="Right" Content="重置" Click="ResetFilters" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Padding="10,3"/>
+     <ComboBox x:Name="StateFilter" DockPanel.Dock="Right" Margin="8,0,0,0" Width="107" SelectedIndex="0"
+               SelectionChanged="FilterChanged" AutomationProperties.Name="分享状态">
+      <ComboBoxItem Content="全部状态"/><ComboBoxItem Content="有效"/><ComboBoxItem Content="失效"/><ComboBoxItem Content="历史"/>
+     </ComboBox>
+     <TextBox x:Name="ShareSearch" AutomationProperties.Name="搜索分享标题" TextChanged="FilterChanged" VerticalContentAlignment="Center"/>
+    </DockPanel>
+    <ListBox x:Name="Tabs" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource Tab}"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+             SelectionChanged="ChangeTable" Margin="0,0,0,8" AutomationProperties.Name="统计明细类别">
+     <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+    </ListBox>
+    <DataGrid Grid.Row="1" x:Name="Details" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+              CanUserReorderColumns="False" HeadersVisibility="Column" RowHeight="32" EnableRowVirtualization="True"
+              AutomationProperties.Name="统计明细" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+    <TextBlock Grid.Row="1" x:Name="EmptyState" Style="{StaticResource Hint}" IsHitTestVisible="False" Margin="0,28,0,0" HorizontalAlignment="Center"/>
+    <DockPanel x:Name="DailyPanel" Grid.Row="2" Margin="0,9,0,0" Visibility="Collapsed">
+     <DockPanel DockPanel.Dock="Top" Margin="2,0,0,6">
+      <Button Content="收起" Click="CollapseHistory" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}"
+              FontSize="12" Margin="6,0,0,0" Padding="8,3"/>
+      <Button x:Name="AllHistory" Content="查看该账号全部分享" Click="ShowAccountHistory" DockPanel.Dock="Right"
+              Style="{StaticResource SecondaryButtonStyle}" FontSize="12" Margin="8,0,0,0" Padding="8,3"/>
+      <TextBlock x:Name="DailyTitle" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                 VerticalAlignment="Center" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+     </DockPanel>
+     <DataGrid x:Name="DailyGrid" AutoGenerateColumns="False" HeadersVisibility="Column" Height="126"
+               IsReadOnly="True" CanUserAddRows="False" CanUserReorderColumns="False" CanUserSortColumns="False"
+               CanUserResizeRows="False" CanUserResizeColumns="False" RowHeight="29" ColumnHeaderHeight="32"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="单条分享近五天数据"/>
+    </DockPanel>
+    <TextBlock Grid.Row="3" x:Name="TableInfo" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="3,6,0,0"/>
+   </Grid>
+  </Border>
+  <DockPanel Grid.Row="4" Margin="2,7,0,1">
+   <TextBlock x:Name="LastSync" DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+   <TextBlock x:Name="Status" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+  </DockPanel>
+ </Grid>
+ </ScrollViewer>
+ </Grid>
+</UserControl>

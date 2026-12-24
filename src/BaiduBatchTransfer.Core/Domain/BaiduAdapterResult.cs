@@ -21,6 +21,9 @@ public static class BaiduAdapterResult
 
         BaiduErrorKind.InsufficientCapacity or
         BaiduErrorKind.InvalidTargetPath or
+        BaiduErrorKind.DuplicateSkipped or
+        BaiduErrorKind.FileCountLimitExceeded or
+        BaiduErrorKind.FileSelectionChanged or
         BaiduErrorKind.NotValidated or
         BaiduErrorKind.TransientService => BaiduErrorScope.Operation,
 
@@ -38,6 +41,9 @@ public static class BaiduAdapterResult
         BaiduErrorKind.InvalidTargetPath => "The target path is invalid.",
         BaiduErrorKind.TransientService => "The service is temporarily unavailable.",
         BaiduErrorKind.UnknownResponse => "The service returned an unrecognized response.",
+        BaiduErrorKind.DuplicateSkipped => "网盘中已有同名文件，已跳过本次转存。",
+        BaiduErrorKind.FileCountLimitExceeded => "文件数量超过当前账号的转存上限，请减少文件数量后重试。",
+        BaiduErrorKind.FileSelectionChanged => "文件清单与预览不一致或无法完整读取，请重新预览。",
         BaiduErrorKind.NotValidated => "百度转存或分享能力尚未通过现场验收。",
         _ => throw new ArgumentOutOfRangeException(nameof(errorKind), errorKind, "Unknown adapter error kind.")
     };

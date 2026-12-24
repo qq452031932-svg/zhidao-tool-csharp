@@ -1439,7 +1439,7 @@ public sealed class ShareSchedulingStoreTests : IDisposable
         var compatible = new BaiduShareRecord(
             "new-login-result",
             new([new("remote-a", "A"), new("remote-b", "B")]),
-            "https://pan.baidu.com/s/new-login-result", "fresh", true, true);
+            "https://pan.baidu.com/s/new-login-result", "n3w1", true, true);
         var adapter = new SequencedReconciliationAdapter([
             BaiduAdapterResult<BaiduSharePage>.Failure(BaiduErrorKind.ExpiredLogin, "old session failed"),
             BaiduAdapterResult<BaiduSharePage>.Success(new([compatible], null)),

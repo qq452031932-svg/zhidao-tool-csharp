@@ -12,380 +12,72 @@
                             CornerRadius="0"
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
-    <!-- WindowStyle=None 连系统边框也一并去掉了，浅色窗口落在浅色桌面上
-         看不出边界。自己补一层 1px 外框。 -->
     <Border BorderBrush="{StaticResource WindowBorderBrush}" BorderThickness="1">
-    <Grid Background="{StaticResource PageBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <Border x:Name="CustomTitleBar"
-                Grid.Row="0"
-                Height="36"
-                Background="{StaticResource TitleBarBrush}"
-                BorderBrush="{StaticResource WindowBorderBrush}"
-                BorderThickness="0,0,0,1"
-                MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Margin="14,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{StaticResource TextBrush}"
-                           FontSize="13"
-                           FontWeight="SemiBold"
-                           Text="{Binding ApplicationTitleWithVersion}" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button x:Name="MinimizeButton"
-                            Style="{StaticResource CaptionButtonStyle}"
-                            Content="—"
-                            AutomationProperties.Name="最小化"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                            Click="OnMinimizeClick" />
-                    <Button x:Name="MaximizeRestoreButton"
-                            Style="{StaticResource CaptionButtonStyle}"
-                            Content="□"
-                            AutomationProperties.Name="最大化或还原"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                            Click="OnMaximizeRestoreClick" />
-                    <Button x:Name="CloseButton"
-                            Style="{StaticResource CaptionCloseButtonStyle}"
-                            Content="×"
-                            AutomationProperties.Name="关闭"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                            Click="OnCloseClick" />
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <Border x:Name="ProductHeader"
-                Grid.Row="1"
-                Height="64"
-                Background="White"
-                BorderBrush="{StaticResource PanelBorderBrush}"
-                BorderThickness="0,0,0,1">
-            <Grid Margin="18,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{Binding ApplicationTitle}" FontSize="20" FontWeight="SemiBold"
-                                       VerticalAlignment="Center" />
-                            <!-- 版本号常驻：用户报问题时能直接说清自己在用哪一版。 -->
-                            <Border x:Name="ApplicationVersionBadge"
-                                    Margin="9,0,0,0" Padding="7,2"
-                                    VerticalAlignment="Center"
-                                    Background="{StaticResource NavSelectedBrush}"
-                                    CornerRadius="9">
-                                <TextBlock Text="{Binding ApplicationVersionDisplay}"
-                                           Foreground="{StaticResource BrandBrush}"
-                                           FontSize="11" FontWeight="SemiBold" />
-                            </Border>
-                        </StackPanel>
-                        <TextBlock Text="百度网盘批量管理工作台" Foreground="{StaticResource MutedBrush}" FontSize="12" />
-                    </StackPanel>
-                    <Border x:Name="LicenseSummaryPanel"
-                            Margin="18,0,0,0"
-                            Padding="9,5"
-                            VerticalAlignment="Center"
-                            Background="{StaticResource PageBrush}"
-                            BorderBrush="{StaticResource PanelBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="4">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{Binding LicensePackageDisplay, StringFormat=授权：{0}}"
-                                       Foreground="{StaticResource MutedBrush}"
-                                       FontSize="11"
-                                       FontWeight="SemiBold" />
-                            <Border Width="1" Height="12" Margin="8,0"
-                                    Background="{StaticResource PanelBorderBrush}" />
-                            <TextBlock Text="{Binding LicenseExpiryDisplay, StringFormat=到期：{0}}"
-                                       Foreground="{StaticResource MutedBrush}"
-                                       FontSize="11" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <Border x:Name="CurrentWorkspaceBadge"
-                            Background="{StaticResource NavSelectedBrush}"
-                            BorderBrush="{StaticResource PanelBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Padding="10,5">
-                        <TextBlock Text="{Binding CurrentWorkspaceTitle, StringFormat=当前模块：{0}}"
-                                   Foreground="{StaticResource BrandBrush}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold" />
-                    </Border>
-                    <TextBlock x:Name="OperationStatusLiveRegion"
-                               Text="{Binding StatusMessage}"
-                               Foreground="{StaticResource MutedBrush}"
-                               FontSize="12"
-                               Margin="0,4,0,0"
-                               AutomationProperties.Name="{Binding StatusMessage}"
-                               AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <Grid x:Name="ShellBody" Grid.Row="2" Margin="12">
+        <Grid x:Name="ShellBody" Background="#F3F6FA" UseLayoutRounding="True">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="200" />
-                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="Auto" MinWidth="64" />
             </Grid.ColumnDefinitions>
-            <Border x:Name="AccountRail" Grid.Column="4"
-                    Style="{StaticResource BorderedPanelStyle}"
-                    Background="{StaticResource SurfaceBrush}"
-                    BorderBrush="{StaticResource PanelBorderBrush}"
-                    BorderThickness="1"
-                    Padding="18">
-                <!-- 账号管理左右折叠：收起时只剩一条窄边和展开按钮，横向空间全部
-                     让给中间工作区；展开按钮常驻，收起后仍可点回来。 -->
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <ToggleButton x:Name="AccountRailToggle" IsChecked="True"
-                                  VerticalAlignment="Top" Width="28" Height="28" Padding="0"
-                                  Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                  AutomationProperties.Name="展开或收起账号管理">
-                        <ToggleButton.Template>
-                            <ControlTemplate TargetType="ToggleButton">
-                                <Border Background="Transparent">
-                                    <TextBlock x:Name="RailChevron" Text="&#xE76C;"
-                                               FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Foreground="{StaticResource MutedBrush}" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsChecked" Value="False">
-                                        <Setter TargetName="RailChevron" Property="Text" Value="&#xE76B;" />
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </ToggleButton.Template>
-                    </ToggleButton>
-                    <DockPanel Grid.Column="1" Width="236" Margin="6,0,0,0"
-                               Visibility="{Binding IsChecked, ElementName=AccountRailToggle,
-                                            Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-                            <Button Content="添加百度账号" Command="{Binding OpenAccountLoginCommand}"
-                                    Style="{StaticResource SecondaryButtonStyle}" Margin="0" />
-                            <Grid Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button Content="账号管理" Command="{Binding OpenAccountManagementCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}" Margin="0" Padding="8,4" />
-                                <Button Grid.Column="2" Content="刷新账号" Command="{Binding RefreshAccountsCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}" Margin="0" Padding="8,4"
-                                        AutomationProperties.Name="刷新百度账号列表" />
-                            </Grid>
-                            <TextBlock Text="{Binding AccountManagementStatusMessage}"
-                                       Foreground="{StaticResource MutedBrush}"
-                                       FontSize="11"
-                                       TextWrapping="Wrap"
-                                       Margin="0,8,0,0"
-                                       AutomationProperties.Name="{Binding AccountManagementStatusMessage}" />
-                        </StackPanel>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-                            <TextBlock Text="账号管理" FontSize="16" FontWeight="SemiBold" />
-                            <TextBlock Text="百度网盘账号" Foreground="{StaticResource MutedBrush}"
-                                       FontSize="12" Margin="0,3,0,0" />
-                            <Border Background="{StaticResource PageBrush}" CornerRadius="4"
-                                    Padding="8,5" Margin="0,10,0,0">
-                                <TextBlock x:Name="AccountStatusLiveRegion"
-                                           Text="{Binding AccountStatusMessage}"
-                                           Foreground="{StaticResource MutedBrush}"
-                                           FontSize="12"
-                                           AutomationProperties.Name="{Binding AccountStatusMessage}"
-                                           AutomationProperties.LiveSetting="Polite" />
-                            </Border>
-                        </StackPanel>
-
-                        <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                      HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding Accounts}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <ToggleButton x:Name="AccountCard"
-                                                      MinHeight="104"
-                                                      Margin="0,0,0,10"
-                                                      Padding="12"
-                                                      Focusable="True"
-                                                      IsThreeState="False"
-                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                      AutomationProperties.Name="{Binding DisplayName, StringFormat=选择账号：{0}}"
-                                                      AutomationProperties.HelpText="按空格键切换账号选择状态">
-                                            <ToggleButton.Style>
-                                                <Style TargetType="ToggleButton">
-                                                    <Setter Property="Background" Value="White" />
-                                                    <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
-                                                    <Setter Property="BorderThickness" Value="1" />
-                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                    <Setter Property="VerticalContentAlignment" Value="Stretch" />
-                                                    <Setter Property="IsEnabled" Value="True" />
-                                                    <Setter Property="Cursor" Value="Hand" />
-                                                    <Setter Property="Template">
-                                                        <Setter.Value>
-                                                            <ControlTemplate TargetType="ToggleButton">
-                                                                <Border x:Name="CardBorder"
-                                                                        Background="{TemplateBinding Background}"
-                                                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                                                        BorderThickness="{TemplateBinding BorderThickness}"
-                                                                        CornerRadius="6"
-                                                                        Padding="{TemplateBinding Padding}">
-                                                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                                                                </Border>
-                                                                <ControlTemplate.Triggers>
-                                                                    <Trigger Property="IsKeyboardFocused" Value="True">
-                                                                        <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BrandBrush}" />
-                                                                        <Setter TargetName="CardBorder" Property="BorderThickness" Value="2" />
-                                                                    </Trigger>
-                                                                </ControlTemplate.Triggers>
-                                                            </ControlTemplate>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding DataContext.BatchTransferWorkspace.DataContext.CanEditConfiguration, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Window}}}"
-                                                                     Value="False">
-                                                            <Setter Property="IsEnabled" Value="False" />
-                                                        </DataTrigger>
-                                                        <Trigger Property="IsChecked" Value="True">
-                                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                                            <Setter Property="BorderBrush" Value="{StaticResource BrandBrush}" />
-                                                        </Trigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ToggleButton.Style>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="42" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <Grid Width="38" Height="38" VerticalAlignment="Top">
-                                                    <Ellipse Fill="{StaticResource AccentBrush}" />
-                                                    <TextBlock Text="盘" Foreground="White" FontSize="12"
-                                                               FontWeight="SemiBold"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center" />
-                                                    <Ellipse>
-                                                        <Ellipse.Fill>
-                                                            <ImageBrush ImageSource="{Binding AvatarUri}"
-                                                                        Stretch="UniformToFill" />
-                                                        </Ellipse.Fill>
-                                                    </Ellipse>
-                                                </Grid>
-                                                <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                                    <!-- 状态徽章移到与账号名同一行的右端，容量下方补一条使用率进度条：
-                                                         纯文字的“已用 x / y”看不出余量多少。 -->
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
-                                                                   VerticalAlignment="Center"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                        <Border x:Name="AccountStatusPill"
-                                                                Grid.Column="1"
-                                                                VerticalAlignment="Center"
-                                                                Margin="6,0,0,0"
-                                                                Background="{StaticResource NavSelectedBrush}"
-                                                                CornerRadius="9"
-                                                                Padding="8,2">
-                                                            <TextBlock Text="{Binding StatusText}"
-                                                                       Foreground="{StaticResource BrandBrush}"
-                                                                       FontWeight="SemiBold"
-                                                                       FontSize="11" />
-                                                        </Border>
-                                                    </Grid>
-                                                    <TextBlock Text="{Binding CapacitySummaryText}"
-                                                               Foreground="{StaticResource MutedBrush}"
-                                                               FontSize="11"
-                                                               Margin="0,9,0,0" />
-                                                    <ProgressBar Height="5"
-                                                                 Margin="0,5,0,0"
-                                                                 Minimum="0" Maximum="100"
-                                                                 Value="{Binding CapacityUsedPercent, Mode=OneWay}"
-                                                                 Background="{StaticResource PageBrush}"
-                                                                 Foreground="{StaticResource AccentBrush}"
-                                                                 BorderThickness="0"
-                                                                 AutomationProperties.Name="容量使用率">
-                                                        <ProgressBar.Visibility>
-                                                            <Binding Path="HasCapacityInfo"
-                                                                     Converter="{StaticResource BooleanToVisibilityConverter}" />
-                                                        </ProgressBar.Visibility>
-                                                    </ProgressBar>
-                                                </StackPanel>
-                                            </Grid>
-                                        </ToggleButton>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Grid>
-            </Border>
-            <Border x:Name="FeatureRail" Grid.Column="0"
-                    Style="{StaticResource BorderedPanelStyle}"
-                    Background="{StaticResource SurfaceBrush}"
-                    BorderBrush="{StaticResource PanelBorderBrush}"
-                    BorderThickness="1"
-                    Padding="18">
+            <Border x:Name="FeatureRail" Grid.RowSpan="2" Width="206" Background="#102F36" Padding="10,0">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=NavigationToggle}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <StackPanel>
-                        <TextBlock Text="功能导航" FontSize="16" FontWeight="SemiBold" />
-                        <TextBlock Text="选择一个工作模块" Foreground="{StaticResource MutedBrush}"
-                                   FontSize="12" Margin="0,3,0,0" />
-                    </StackPanel>
-                    <StackPanel x:Name="FeatureMenu" Grid.Row="1"
-                                VerticalAlignment="Top" Margin="0,24,0,0">
-                        <Button Content="首页" Command="{Binding ShowHomeCommand}">
+                    <Border x:Name="ProductHeader" Height="74" BorderBrush="#3C5B60" BorderThickness="0,0,0,1"
+                            ToolTip="{Binding ApplicationTitleWithVersion}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                            <Image Source="{DynamicResource ProductAvatar}" Width="36" Height="36"
+                                   RenderOptions.BitmapScalingMode="HighQuality">
+                                <Image.Clip><EllipseGeometry Center="18,18" RadiusX="18" RadiusY="18"/></Image.Clip>
+                            </Image>
+                            <TextBlock Text="{Binding ApplicationTitle}" FontSize="18" FontWeight="SemiBold"
+                                       Foreground="White" VerticalAlignment="Center" Margin="10,0,0,0"
+                                       MaxWidth="122" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="FeatureMenu" Grid.Row="1" VerticalAlignment="Top" Margin="0,16,0,0">
+                        <Button Content="首页" Command="{Binding ShowHomeCommand}" Tag="M2,11 L12,2 L22,11 M5,9 V21 H10 V15 H14 V21 H19 V9" ToolTip="首页">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="首页">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
+                                        <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="工作台">
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Content="批量转存" Command="{Binding ShowBatchTransferCommand}">
+                        <Button Content="批量转存" Command="{Binding ShowBatchTransferCommand}" Tag="M7,20 H5 A5,5 0 0 1 4,10 A8,8 0 0 1 20,9 A6,6 0 0 1 19,20 H7 Z M12,8 V16 M8,12 L12,16 L16,12" ToolTip="批量转存">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="批量转存">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Content="知道采集" Command="{Binding ShowCollectCommand}">
+                        <Button Content="知道采集" Command="{Binding ShowCollectCommand}" Tag="M4,16 A10,9 0 1 1 10,20 L3,22 Z M9,8 A3,3 0 1 1 14,10 L12,12 V13 M12,16 V16.3" ToolTip="知道采集">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -394,85 +86,341 @@
                                             <Setter Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="知道采集">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Content="监控反馈" Command="{Binding ShowShareDataCommand}">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="监控反馈">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                        </Button>
-                        <Button Content="广告插入" Command="{Binding ShowAdInsertionCommand}">
+                        <Button Content="广告插入" Command="{Binding ShowAdInsertionCommand}" Tag="M3,9 H10 L20,4 V20 L10,15 H3 Q1,15 1,12 Q1,9 3,9 Z M10,9 V15 M5,15 L7,21 H10 L9,15 M23,10 V14" ToolTip="广告插入">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="广告插入">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Content="文件排除" Command="{Binding ShowFileExclusionCommand}">
+                        <Button Content="文件排除" Command="{Binding ShowFileExclusionCommand}" Tag="M2,6 Q2,4 4,4 H10 L13,7 H20 Q22,7 22,9 V18 Q22,20 20,20 H4 Q2,20 2,18 Z M2,10 H22" ToolTip="文件排除">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="文件排除">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Content="数据统计" Command="{Binding ShowStatisticsCommand}">
+                        <Button Content="数据统计" Command="{Binding ShowStatisticsCommand}" Tag="M2,21 V14 H6 V21 Z M10,21 V9 H14 V21 Z M18,21 V3 H22 V21 Z" ToolTip="数据统计">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="数据统计">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                        </Button>
-                        <Button Content="设置中心" Command="{Binding ShowSettingsCommand}">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="设置中心">
-                                            <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
-                                            <Setter Property="Foreground" Value="{StaticResource BrandBrush}" />
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
                     </StackPanel>
+                    <StackPanel Grid.Row="2" Margin="12,0,4,14" TextElement.Foreground="#ACC6CA" TextElement.FontSize="12">
+                        <Border x:Name="ApplicationVersionBadge" Margin="0,0,0,4">
+                            <TextBlock Text="{Binding ApplicationVersionDisplay}" />
+                        </Border>
+                        <Border x:Name="LicenseSummaryPanel">
+                            <StackPanel>
+                                <TextBlock Text="{Binding LicensePackageDisplay, StringFormat=授权：{0}}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding LicenseExpiryDisplay, StringFormat=到期：{0}}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <Border Grid.Row="3" BorderBrush="#3C5B60" BorderThickness="0,1,0,0" Padding="0,8,0,6">
+                        <Button Content="设置中心" Command="{Binding ShowSettingsCommand}" Tag="M10,2 H14 L15,5 L17,6 L20,5 L22,9 L20,11 V13 L22,15 L20,19 L17,18 L15,19 L14,22 H10 L9,19 L7,18 L4,19 L2,15 L4,13 V11 L2,9 L4,5 L7,6 L9,5 Z M16,12 A4,4 0 1 1 8,12 A4,4 0 1 1 16,12" ToolTip="设置中心">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource NavItemStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CurrentWorkspaceTitle}" Value="设置中心">
+                                            <Setter Property="Background" Value="#007E75" />
+                                            <Setter Property="Foreground" Value="White" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Border>
                 </Grid>
             </Border>
-            <Grid x:Name="ContentWorkbench" Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <TextBlock Text="{Binding CurrentWorkspaceTitle}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,16" />
-                <ContentControl Grid.Row="1" Content="{Binding CurrentContent}" />
+
+            <Border x:Name="CustomTitleBar" Grid.Column="1" Height="52" Background="White"
+                    BorderBrush="#DCE4EB" BorderThickness="0,0,0,1"
+                    MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
+                <DockPanel>
+                    <ToggleButton x:Name="NavigationToggle" Width="54" Cursor="Hand" ToolTip="展开或收起导航"
+                                  AutomationProperties.Name="展开或收起导航">
+                        <ToggleButton.Template>
+                            <ControlTemplate TargetType="ToggleButton">
+                                <Border Background="Transparent">
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE700;" FontSize="19"
+                                               VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </ToggleButton.Template>
+                    </ToggleButton>
+                    <Border x:Name="CurrentWorkspaceBadge" VerticalAlignment="Center" Margin="0,0,20,0">
+                        <TextBlock Text="{Binding CurrentWorkspaceTitle}" FontSize="21" FontWeight="SemiBold" Foreground="#14242D"/>
+                    </Border>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <ToggleButton x:Name="AccountRailToggle" IsChecked="False" Cursor="Hand" Padding="14,7"
+                                      ToolTip="选择或管理百度网盘账号" AutomationProperties.Name="展开或收起账号管理">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="AccountHeader" Background="Transparent" CornerRadius="6"
+                                            Padding="{TemplateBinding Padding}" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="9" Height="9" Margin="0,0,9,0">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="#9DAEB9" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding SelectedAccountsAvailable}" Value="True">
+                                                                <Setter Property="Fill" Value="#1BA660" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding AccountSelectionTitle}" FontSize="15" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="RailChevron" FontFamily="Segoe MDL2 Assets" Text="&#xE70D;" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="AccountHeader" Property="Background" Value="#F2F6F8"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="AccountHeader" Property="Background" Value="#E3F6F2"/>
+                                            <Setter TargetName="RailChevron" Property="Text" Value="&#xE70E;" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <Border Width="1" Height="20" Margin="8,0" Background="#C8D3DC"/>
+                        <Button Height="50" FontSize="16" x:Name="MinimizeButton"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Content="—"
+                                AutomationProperties.Name="最小化"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="OnMinimizeClick" />
+                        <Button Height="50" FontSize="16" x:Name="MaximizeRestoreButton"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Content="□" FontWeight="SemiBold"
+                                AutomationProperties.Name="最大化或还原"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="OnMaximizeRestoreClick" />
+                        <Button Height="50" FontSize="16" x:Name="CloseButton"
+                                Style="{StaticResource CaptionCloseButtonStyle}"
+                                Content="×"
+                                AutomationProperties.Name="关闭"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="OnCloseClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="OperationStatusLiveRegion" Text="{Binding StatusMessage}" TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                               AutomationProperties.Name="{Binding StatusMessage}" AutomationProperties.LiveSetting="Polite">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StatusMessage}" Value="就绪">
+                                        <Setter Property="Opacity" Value="0"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </DockPanel>
+            </Border>
+
+            <Grid x:Name="ContentWorkbench" Grid.Column="1" Grid.Row="1" Margin="18,16">
+                <ContentControl Content="{Binding CurrentContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
             </Grid>
+            <Border x:Name="AccountRail" Grid.Column="1" Grid.Row="1" HorizontalAlignment="Right"
+                    Style="{StaticResource BorderedPanelStyle}" Background="{StaticResource SurfaceBrush}"
+                    BorderBrush="{StaticResource PanelBorderBrush}" Margin="0,4,8,8" Padding="16" Width="300"
+                    Visibility="{Binding IsChecked, ElementName=AccountRailToggle, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Border.Effect>
+                    <DropShadowEffect Color="#122B3B" ShadowDepth="3" BlurRadius="16" Opacity="0.14"/>
+                </Border.Effect>
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Button Content="添加百度账号" Command="{Binding OpenAccountLoginCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}" Margin="0" />
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Content="账号管理" Command="{Binding OpenAccountManagementCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}" Margin="0" Padding="8,4" />
+                            <Button Grid.Column="2" Content="刷新账号" Command="{Binding RefreshAccountsCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}" Margin="0" Padding="8,4"
+                                    AutomationProperties.Name="刷新百度账号列表" />
+                        </Grid>
+                        <TextBlock Text="{Binding AccountManagementStatusMessage}"
+                                   Foreground="{StaticResource MutedBrush}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Margin="0,8,0,0"
+                                   AutomationProperties.Name="{Binding AccountManagementStatusMessage}" />
+                    </StackPanel>
+
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                        <TextBlock Text="账号管理" FontSize="16" FontWeight="SemiBold" />
+                        <TextBlock Text="百度网盘账号" Foreground="{StaticResource MutedBrush}"
+                                   FontSize="12" Margin="0,3,0,0" />
+                        <Border Background="{StaticResource PageBrush}" CornerRadius="4"
+                                Padding="8,5" Margin="0,10,0,0">
+                            <TextBlock x:Name="AccountStatusLiveRegion"
+                                       Text="{Binding AccountStatusMessage}"
+                                       Foreground="{StaticResource MutedBrush}"
+                                       FontSize="12"
+                                       AutomationProperties.Name="{Binding AccountStatusMessage}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </Border>
+                    </StackPanel>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding Accounts}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <ToggleButton x:Name="AccountCard"
+                                                  MinHeight="104"
+                                                  Margin="0,0,0,10"
+                                                  Padding="12"
+                                                  Focusable="True"
+                                                  IsThreeState="False"
+                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  AutomationProperties.Name="{Binding DisplayName, StringFormat=选择账号：{0}}"
+                                                  AutomationProperties.HelpText="按空格键切换账号选择状态">
+                                        <ToggleButton.Style>
+                                            <Style TargetType="ToggleButton">
+                                                <Setter Property="Background" Value="White" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
+                                                <Setter Property="BorderThickness" Value="1" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                                                <Setter Property="IsEnabled" Value="True" />
+                                                <Setter Property="Cursor" Value="Hand" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ToggleButton">
+                                                            <Border x:Name="CardBorder"
+                                                                    Background="{TemplateBinding Background}"
+                                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                                                    CornerRadius="6"
+                                                                    Padding="{TemplateBinding Padding}">
+                                                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BrandBrush}" />
+                                                                    <Setter TargetName="CardBorder" Property="BorderThickness" Value="2" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding DataContext.BatchTransferWorkspace.DataContext.CanEditConfiguration, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Window}}}"
+                                                                 Value="False">
+                                                        <Setter Property="IsEnabled" Value="False" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource NavSelectedBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BrandBrush}" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ToggleButton.Style>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="42" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Width="38" Height="38" VerticalAlignment="Top">
+                                                <Ellipse Fill="{StaticResource AccentBrush}" />
+                                                <TextBlock Text="盘" Foreground="White" FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                                <Ellipse>
+                                                    <Ellipse.Fill>
+                                                        <ImageBrush ImageSource="{Binding AvatarUri}"
+                                                                    Stretch="UniformToFill" />
+                                                    </Ellipse.Fill>
+                                                </Ellipse>
+                                            </Grid>
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                                <!-- 状态徽章移到与账号名同一行的右端，容量下方补一条使用率进度条：
+                                                     纯文字的“已用 x / y”看不出余量多少。 -->
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <Border x:Name="AccountStatusPill"
+                                                            Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Margin="6,0,0,0"
+                                                            Background="{StaticResource NavSelectedBrush}"
+                                                            CornerRadius="9"
+                                                            Padding="8,2">
+                                                        <TextBlock Text="{Binding StatusText}"
+                                                                   Foreground="{StaticResource BrandBrush}"
+                                                                   FontWeight="SemiBold"
+                                                                   FontSize="11" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding CapacitySummaryText}"
+                                                           Foreground="{StaticResource MutedBrush}"
+                                                           FontSize="11"
+                                                           Margin="0,9,0,0" />
+                                                <ProgressBar Height="5"
+                                                             Margin="0,5,0,0"
+                                                             Minimum="0" Maximum="100"
+                                                             Value="{Binding CapacityUsedPercent, Mode=OneWay}"
+                                                             Background="{StaticResource PageBrush}"
+                                                             Foreground="{StaticResource AccentBrush}"
+                                                             BorderThickness="0"
+                                                             AutomationProperties.Name="容量使用率">
+                                                    <ProgressBar.Visibility>
+                                                        <Binding Path="HasCapacityInfo"
+                                                                 Converter="{StaticResource BooleanToVisibilityConverter}" />
+                                                    </ProgressBar.Visibility>
+                                                </ProgressBar>
+                                            </StackPanel>
+                                        </Grid>
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
         </Grid>
-    </Grid>
     </Border>
 </Window>

@@ -5,11 +5,26 @@ namespace BaiduBatchTransfer.App.Tests.Features;
 public sealed class TransferWorkspaceViewStructureTests
 {
     [Fact]
+    public void RunLogStaysBesideBothViewsWithAutoScrollAndEnlargeControls()
+    {
+        var doc = XDocument.Load(FindTransferWorkspaceView());
+        var x = XNamespace.Get("http://schemas.microsoft.com/winfx/2006/xaml");
+        XElement Named(string name) => doc.Descendants().Single(e => (string?)e.Attribute(x + "Name") == name);
+        var log = Named("TransferLogRegion");
+        Assert.Same(Named("TransferDataRegion").Parent, log.Parent);
+        Assert.DoesNotContain(log.Ancestors(), e => e.Name.LocalName == "TabItem");
+        Assert.Equal("True", (string?)Named("AutoScrollLogs").Attribute("IsChecked"));
+        Assert.Contains(Named("ExpandLogs"), log.Descendants());
+        Assert.Contains(Named("TransferLogsList"), log.Descendants());
+        Assert.Contains(Named("BatchProgress"), Named("TransferDataRegion").Descendants());
+    }
+
+    [Fact]
     public void CurrentImportCleanupButtonIsAdjacentToExcelImportAndExplainsLocalOnlyScope()
     {
         var document = XDocument.Load(FindTransferWorkspaceView());
         var buttons = document.Descendants().Where(element => element.Name.LocalName == "Button").ToList();
-        var selectExcelIndex = buttons.FindIndex(button => (string?)button.Attribute("Content") == "选择 Excel");
+        var selectExcelIndex = buttons.FindIndex(button => (string?)button.Attribute("Command") == "{Binding Import.SelectAndImportExcelCommand}");
 
         Assert.True(selectExcelIndex >= 0);
         var clearButton = Assert.Single(buttons, button =>

@@ -1503,6 +1503,7 @@ public sealed class ManagedBrowserHelperIntegrityVerifierTests
         using var document = JsonDocument.Parse(stream);
         var root = document.RootElement;
 
+        Assert.Equal(ManagedBrowserHelperIntegrityVerifier.RequiredDistributionMode, root.GetProperty("distributionMode").GetString());
         Assert.Equal(3, root.GetProperty("protocolVersion").GetInt32());
         Assert.Equal("ManagedChromium-v3",
             root.GetProperty("executionEngineVersion").GetString());
@@ -1555,13 +1556,7 @@ public sealed class ManagedBrowserHelperIntegrityVerifierTests
         Assert.Contains("===== Locked MPL-2.0 complete license text =====", notices,
             StringComparison.Ordinal);
         Assert.Contains("2.1. Grants", notices, StringComparison.Ordinal);
-        Assert.Contains("===== lxml-6.1.2.dist-info/licenses/LICENSES.txt =====", notices,
-            StringComparison.Ordinal);
-        Assert.Contains("**zlib**: zlib-license", notices, StringComparison.Ordinal);
-        Assert.Contains("**iconv**: LGPL 2.1", notices, StringComparison.Ordinal);
-        Assert.Contains("**libxml2**: MIT", notices, StringComparison.Ordinal);
-        Assert.Contains("**libxslt**: MIT", notices, StringComparison.Ordinal);
-        Assert.Contains("**libexslt**: MIT", notices, StringComparison.Ordinal);
+        Assert.Contains("===== CPython 3.14.0 bundled LICENSE.txt =====", notices, StringComparison.Ordinal);
         var mplMarker = "===== Locked MPL-2.0 complete license text =====\n";
         var mplStart = notices.IndexOf(mplMarker, StringComparison.Ordinal) + mplMarker.Length;
         var mplEnd = notices.IndexOf("\n===== ", mplStart, StringComparison.Ordinal);
@@ -1575,20 +1570,11 @@ public sealed class ManagedBrowserHelperIntegrityVerifierTests
                  {
                      "certifi-2026.7.22.dist-info/licenses/LICENSE",
                      "charset_normalizer-3.5.1.dist-info/licenses/LICENSE",
-                     "click-8.5.0.dist-info/licenses/LICENSE.txt",
-                     "cssselect-1.5.0.dist-info/licenses/LICENSE",
-                     "drissionget-1.2.1.dist-info/licenses/LICENSE",
-                     "drissionpage-4.1.1.4.dist-info/licenses/LICENSE",
-                     "drissionrecord-2.0.1.dist-info/licenses/LICENSE",
-                     "et_xmlfile-2.0.0.dist-info/LICENCE.python",
-                     "filelock-3.32.4.dist-info/licenses/LICENSE",
+                     "requests-2.34.2.dist-info/licenses/LICENSE",
                      "idna-3.19.dist-info/licenses/LICENSE.md",
-                     "lxml-6.1.2.dist-info/licenses/LICENSES.txt",
-                     "openpyxl-3.1.5.dist-info/LICENCE.rst",
-                     "psutil-7.2.2.dist-info/LICENSE",
-                     "requests_file-3.0.1.dist-info/licenses/LICENSE",
+
                      "requests-2.34.2.dist-info/licenses/NOTICE",
-                     "tldextract-5.3.2.dist-info/licenses/LICENSE",
+
                      "urllib3-2.7.0.dist-info/licenses/LICENSE.txt",
                      "websocket_client-1.9.0.dist-info/licenses/LICENSE",
                  })
@@ -1616,7 +1602,7 @@ public sealed class ManagedBrowserHelperIntegrityVerifierTests
                 "-c",
                 "scope={'__name__':'managed_helper_import_test'}; " +
                 "exec(compile(open('main.py','rb').read(),'main.py','exec'), scope); " +
-                "import DrissionPage",
+                "import cdp_client, websocket, requests",
             },
         }) ?? throw new InvalidOperationException("The packaged helper runtime did not start.");
         await process.WaitForExitAsync();
@@ -1800,7 +1786,7 @@ public sealed class ManagedBrowserHelperIntegrityVerifierTests
                 .Append("protocolVersion=").Append(protocolVersion).Append('\n')
                 .Append("executionEngineVersion=").Append(engineVersion).Append('\n')
                 .Append("pythonVersion=").Append(pythonVersion).Append('\n')
-                .Append("distributionMode=PersonalNonCommercial\n");
+                .Append("distributionMode=Distributable\n");
             foreach (var entry in entries)
                 builder.Append(entry.Path).Append('\0').Append(entry.Length).Append('\0')
                     .Append(entry.Sha256).Append('\n');
@@ -1823,7 +1809,7 @@ public sealed class ManagedBrowserHelperIntegrityVerifierTests
                 writer.WriteNumber("protocolVersion", protocolVersion);
                 writer.WriteString("executionEngineVersion", engineVersion);
                 writer.WriteString("pythonVersion", pythonVersion);
-                writer.WriteString("distributionMode", "PersonalNonCommercial");
+                writer.WriteString("distributionMode", "Distributable");
                 writer.WriteString("buildIdentity", buildIdentity);
                 writer.WriteStartArray("files");
                 foreach (var entry in entries)

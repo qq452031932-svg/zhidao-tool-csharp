@@ -1,0 +1,23 @@
+<Window x:Class="BaiduBatchTransfer.App.Features.Home.WorkbenchDetails"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="860" Height="550" MinWidth="620" MinHeight="360" Title="任务明细"
+        Icon="{DynamicResource ProductWindowIcon}"
+        WindowStartupLocation="CenterOwner" FontFamily="Microsoft YaHei UI" FontSize="14"
+        Background="#F3F6FA" ShowInTaskbar="False">
+    <Border Margin="16" Style="{StaticResource BorderedPanelStyle}" Padding="19">
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,15">
+                <TextBlock x:Name="Heading" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="Description" Foreground="{StaticResource MutedBrush}" Margin="0,7,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+                <Button DockPanel.Dock="Right" Content="关闭" IsCancel="True" Margin="0" Click="CloseWindow"/>
+                <Button x:Name="More" DockPanel.Dock="Right" Click="LoadMore" Visibility="Collapsed" Content="加载更多"/>
+                <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+            <DataGrid x:Name="Rows" AutoGenerateColumns="False" IsReadOnly="True" Style="{StaticResource DenseDataGridStyle}"
+                      CanUserAddRows="False" CanUserDeleteRows="False" EnableRowVirtualization="True"/>
+        </DockPanel>
+    </Border>
+</Window>

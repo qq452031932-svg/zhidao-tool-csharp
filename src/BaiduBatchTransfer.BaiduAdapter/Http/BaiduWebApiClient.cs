@@ -15,7 +15,7 @@ namespace BaiduBatchTransfer.BaiduAdapter.Http;
 /// Cookie-authenticated client for the small set of pan.baidu.com web routes used by
 /// direct background transfer. It never follows redirects and never accepts a caller supplied host.
 /// </summary>
-public sealed class BaiduWebApiClient
+public sealed partial class BaiduWebApiClient
 {
     private const int MaximumJsonBytes = 1024 * 1024;
     private const int MaximumHtmlBytes = 4 * 1024 * 1024;
@@ -155,6 +155,7 @@ public sealed class BaiduWebApiClient
         {
             var token = await GetTokenAsync(session, cancellationToken).ConfigureAwait(false);
             var source = await ResolveShareAsync(session, share, token, cancellationToken).ConfigureAwait(false);
+            source = await ApplyApprovalAsync(session, share, source, cancellationToken).ConfigureAwait(false);
             var uri = ApiUri("/share/transfer", new()
             {
                 ["shareid"] = source.ShareId,
@@ -175,6 +176,17 @@ public sealed class BaiduWebApiClient
                         ["fsidlist"] = JsonSerializer.Serialize(source.Items.Select(item => ParseJsonId(item.Id)).ToArray()),
                         ["path"] = destination.Path.Value,
                     }, cancellationToken, source.ShareCookie).ConfigureAwait(false);
+                    // 转存的 errno 12 是复合错误。仅凭同名目录无法确认本次写入，不能再次提交。
+                    if (ReadLong(document.RootElement, "errno", "error_code") == 12)
+                    {
+                        using (document)
+                        {
+                            var reason = TransferRejection(document.RootElement);
+                            return BaiduAdapterResult<TransferReceipt>.Failure(reason, null,
+                                submissionAcceptance: reason == BaiduErrorKind.UnknownResponse
+                                    ? SubmissionAcceptance.Unknown : SubmissionAcceptance.DefinitelyNotAccepted);
+                        }
+                    }
                     EnsureSuccess(document.RootElement, SubmissionAcceptance.Unknown);
                     break;
                 }
@@ -183,6 +195,8 @@ public sealed class BaiduWebApiClient
                 {
                     document?.Dispose();
                     document = null;
+                    if (share.RequireTransferReceiptIds)
+                        throw new BaiduWebApiException(exception.ErrorKind, SubmissionAcceptance.Unknown);
                     if (attempt == 0)
                     {
                         try
@@ -202,6 +216,11 @@ public sealed class BaiduWebApiClient
                     throw new BaiduWebApiException(
                         exception.ErrorKind, SubmissionAcceptance.DefinitelyNotAccepted);
                 }
+                catch
+                {
+                    document?.Dispose();
+                    throw;
+                }
             }
 
             if (recovered is not null)
@@ -216,7 +235,8 @@ public sealed class BaiduWebApiClient
                     throw new BaiduWebApiException(
                         BaiduErrorKind.TransientService, SubmissionAcceptance.DefinitelyNotAccepted);
             var exact = ReadTransferredItems(document.RootElement);
-            if (exact.Count != source.Items.Length)
+            // 自动插入会写入目录，不能用可能早已存在的同名目录推断本次转存结果。
+            if (!share.RequireTransferReceiptIds && exact.Count != source.Items.Length)
             {
                 var listed = await ListOwnDriveAsync(session, token, destination.Path.Value, cancellationToken)
                     .ConfigureAwait(false);
@@ -304,10 +324,14 @@ public sealed class BaiduWebApiClient
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(sourceShare);
         ArgumentNullException.ThrowIfNull(query);
+        if (sourceShare.RequireTransferReceiptIds)
+            return BaiduAdapterResult<TransferConfirmationResult>.Success(
+                TransferConfirmationResult.Ambiguous, SubmissionAcceptance.Unknown);
         try
         {
             var token = await GetTokenAsync(session, cancellationToken).ConfigureAwait(false);
             var source = await ResolveShareAsync(session, sourceShare, token, cancellationToken).ConfigureAwait(false);
+            source = await ApplyApprovalAsync(session, sourceShare, source, cancellationToken).ConfigureAwait(false);
             var destination = await ListOwnDriveAsync(
                 session, token, query.TargetPath.Value, cancellationToken).ConfigureAwait(false);
             var exact = MatchTransferredItemsInWindow(source.Items, destination, query);
@@ -731,10 +755,7 @@ public sealed class BaiduWebApiClient
             -6 or -7 or -10 => BaiduErrorKind.ExpiredLogin,
             -62 or -64 or 9019 => BaiduErrorKind.VerificationRequired,
             -8 or 31034 => BaiduErrorKind.TransientService,
-            12 when TryReadDuplicatedPaths(root, out _) => BaiduErrorKind.DuplicateSkipped,
-            12 when root.TryGetProperty("target_file_nums_limit", out _) ||
-                    root.TryGetProperty("non_vip_limit", out _) ||
-                    root.TryGetProperty("target_file_nums", out _) => BaiduErrorKind.FileCountLimitExceeded,
+
             12 => BaiduErrorKind.TransientService,
             120 or 121 => BaiduErrorKind.InsufficientCapacity,
             2 or 3 or 4 => BaiduErrorKind.InvalidTargetPath,
@@ -743,22 +764,22 @@ public sealed class BaiduWebApiClient
         throw new BaiduWebApiException(error, acceptance);
     }
 
-    private static bool TryReadDuplicatedPaths(JsonElement root, out HashSet<string> paths)
+    private static BaiduErrorKind TransferRejection(JsonElement root)
     {
-        paths = new HashSet<string>(StringComparer.Ordinal);
-        if (!root.TryGetProperty("duplicated", out var duplicated) ||
-            duplicated.ValueKind != JsonValueKind.Object ||
-            !duplicated.TryGetProperty("list", out var list) ||
-            list.ValueKind != JsonValueKind.Array)
-            return false;
-        foreach (var item in list.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object) continue;
-            var path = ReadString(item, "path");
-            if (path is not null) paths.Add(path);
-        }
-        return true;
+        if (root.TryGetProperty("duplicated", out var duplicated) &&
+            duplicated.ValueKind == JsonValueKind.Object &&
+            duplicated.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Array &&
+            list.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.Object &&
+                item.TryGetProperty("path", out var path) && path.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(path.GetString())))
+            return BaiduErrorKind.DuplicateSkipped;
+
+        if (ReadLong(root, "target_file_nums_limit") > 0 || ReadLong(root, "non_vip_limit") > 0)
+            return BaiduErrorKind.FileCountLimitExceeded;
+
+        return BaiduErrorKind.UnknownResponse;
     }
+
 
     private static BaiduAdapterResult<T> Failure<T>(BaiduWebApiException exception) =>
         BaiduAdapterResult<T>.Failure(exception.ErrorKind, null,

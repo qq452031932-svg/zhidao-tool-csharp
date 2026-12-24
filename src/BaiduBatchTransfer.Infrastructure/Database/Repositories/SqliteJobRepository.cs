@@ -3,6 +3,7 @@ using BaiduBatchTransfer.Core.Domain;
 using BaiduBatchTransfer.Application.Jobs;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
+using SQLite = SQLitePCL.raw;
 
 namespace BaiduBatchTransfer.Infrastructure.Database.Repositories;
 
@@ -12,6 +13,9 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
 
     public async Task AddAsync(BatchJobRecord j, CancellationToken cancellationToken = default)
     {
+        // 仅提高大批次写入连接的页缓存上限，连接关闭即释放，不更改持久化或同步策略。
+        if (j.OperationCount >= 5000)
+            await ExecuteControlAsync("PRAGMA cache_size=-32768;", cancellationToken).ConfigureAwait(false);
         await using var c = Command("INSERT INTO BatchJobs(Id,Name,SourceType,TransferMode,QuotaBasis,ShortagePolicy,ResourceCount,OperationCount,DefaultTargetPath,FolderCreationMode,DuplicatePolicy,ValidationMode,Status,CreatedAt,StartedAt,CompletedAt,ImportSessionId,QueueOrder,ShareOperationCount,AcceptanceOnly,DirectBackground,MaxConcurrency,DirectActivationState,DirectPauseReason) VALUES($id,$name,$source,$mode,$quota,$shortage,$resources,$operations,$target,$folder,$duplicate,$validation,$status,$created,$started,$completed,$import,$queue,$shares,$acceptance,$direct,$concurrency,$activation,$pause);");
         Add(c,"$id",Id(j.Id)); Add(c,"$name",j.Name); Add(c,"$source",j.SourceType); Add(c,"$mode",j.TransferMode); Add(c,"$quota",j.QuotaBasis); Add(c,"$shortage",j.ShortagePolicy); Add(c,"$resources",j.ResourceCount); Add(c,"$operations",j.OperationCount); Add(c,"$target",j.DefaultTargetPath); Add(c,"$folder",j.FolderCreationMode); Add(c,"$duplicate",j.DuplicatePolicy); Add(c,"$validation",j.ValidationMode); Add(c,"$status",j.Status); Add(c,"$created",Time(j.CreatedAt)); Add(c,"$started",NullableTime(j.StartedAt)); Add(c,"$completed",NullableTime(j.CompletedAt)); Add(c,"$import",NullableId(j.ImportSessionId)); Add(c,"$queue",j.QueueOrder); Add(c,"$shares",j.ShareOperationCount); Add(c,"$acceptance",j.AcceptanceOnly ? 1 : 0); Add(c,"$direct",j.DirectBackground ? 1 : 0); Add(c,"$concurrency",j.MaxConcurrency); Add(c,"$activation",j.DirectActivationState); Add(c,"$pause",j.DirectPauseReason);
         await c.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -32,46 +36,36 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
         return await r.ReadAsync(cancellationToken).ConfigureAwait(false) ? new(Guid.Parse(r.GetString(0)),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetInt32(6),r.GetInt32(7),r.GetString(8),r.GetString(9),r.GetString(10),r.GetString(11),r.GetString(12),ReadTime(r,13),ReadNullableTime(r,14),ReadNullableTime(r,15),ReadNullableId(r,16),r.GetInt64(17),r.GetInt32(18),r.GetInt32(19)!=0,r.GetInt32(20)!=0,r.GetInt32(21),r.GetString(22),r.IsDBNull(23)?null:r.GetString(23)) : null;
     }
 
-    public async Task AddResourcesAsync(IEnumerable<ResourceItemRecord> resources, CancellationToken cancellationToken = default)
+    public Task AddResourcesAsync(IEnumerable<ResourceItemRecord> resources, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resources);
-        await using var c = Command("INSERT INTO ResourceItems(Id,BatchJobId,StagedImportRowId,CandidateSequence,ShareUrl,NormalizedShareId,ExtractionCode,Note,TargetPathOverride,NormalizedTargetPathOverride,CreateFolderName,FolderCreationModeOverride,GlobalValidityStatus,CandidateConstraintAccountId,CandidateStatus,ReservedAccountId,ReservationExpiresAt,CreatedAt,UpdatedAt,ResolvedOutputTitle) VALUES($id,$job,$staged,$sequence,$url,$share,$code,$note,$target,$normalizedTarget,$folder,$folderMode,$validity,$constraint,$status,$reserved,$expires,$created,$updated,$title);");
-        var id = c.Parameters.Add("$id", SqliteType.Text);
-        var job = c.Parameters.Add("$job", SqliteType.Text);
-        var staged = c.Parameters.Add("$staged", SqliteType.Text);
-        var sequence = c.Parameters.Add("$sequence", SqliteType.Integer);
-        var url = c.Parameters.Add("$url", SqliteType.Text);
-        var share = c.Parameters.Add("$share", SqliteType.Text);
-        var code = c.Parameters.Add("$code", SqliteType.Text);
-        var note = c.Parameters.Add("$note", SqliteType.Text);
-        var target = c.Parameters.Add("$target", SqliteType.Text);
-        var normalizedTarget = c.Parameters.Add("$normalizedTarget", SqliteType.Text);
-        var folder = c.Parameters.Add("$folder", SqliteType.Text);
-        var folderMode = c.Parameters.Add("$folderMode", SqliteType.Text);
-        var validity = c.Parameters.Add("$validity", SqliteType.Text);
-        var constraint = c.Parameters.Add("$constraint", SqliteType.Text);
-        var status = c.Parameters.Add("$status", SqliteType.Text);
-        var reserved = c.Parameters.Add("$reserved", SqliteType.Text);
-        var expires = c.Parameters.Add("$expires", SqliteType.Text);
-        var created = c.Parameters.Add("$created", SqliteType.Text);
-        var updated = c.Parameters.Add("$updated", SqliteType.Text);
-        var title = c.Parameters.Add("$title", SqliteType.Text);
-        c.Prepare();
+        using var insert = new PreparedInsert(Transaction, "INSERT INTO ResourceItems(Id,BatchJobId,StagedImportRowId,CandidateSequence,ShareUrl,NormalizedShareId,ExtractionCode,Note,TargetPathOverride,NormalizedTargetPathOverride,CreateFolderName,FolderCreationModeOverride,GlobalValidityStatus,CandidateConstraintAccountId,CandidateStatus,ReservedAccountId,ReservationExpiresAt,CreatedAt,UpdatedAt,ResolvedOutputTitle) VALUES($id,$job,$staged,$sequence,$url,$share,$code,$note,$target,$normalizedTarget,$folder,$folderMode,$validity,$constraint,$status,$reserved,$expires,$created,$updated,$title);");
         foreach (var x in resources)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            id.Value = Id(x.Id); job.Value = Id(x.BatchJobId); staged.Value = NullableId(x.StagedImportRowId);
-            sequence.Value = x.CandidateSequence; url.Value = x.ShareUrl; share.Value = x.NormalizedShareId;
-            code.Value = x.ExtractionCode ?? (object)DBNull.Value; note.Value = x.Note ?? (object)DBNull.Value;
-            target.Value = x.TargetPathOverride ?? (object)DBNull.Value;
-            normalizedTarget.Value = x.NormalizedTargetPathOverride ?? (object)DBNull.Value;
-            folder.Value = x.CreateFolderName ?? (object)DBNull.Value; folderMode.Value = x.FolderCreationModeOverride;
-            validity.Value = x.GlobalValidityStatus; constraint.Value = NullableId(x.CandidateConstraintAccountId);
-            status.Value = x.CandidateStatus; reserved.Value = NullableId(x.ReservedAccountId);
-            expires.Value = NullableTime(x.ReservationExpiresAt); created.Value = Time(x.CreatedAt); updated.Value = Time(x.UpdatedAt);
-            title.Value = x.ResolvedOutputTitle ?? (object)DBNull.Value;
-            await c.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            insert.Bind("$id", Id(x.Id));
+            insert.Bind("$job", Id(x.BatchJobId));
+            insert.Bind("$staged", NullableId(x.StagedImportRowId));
+            insert.Bind("$sequence", x.CandidateSequence);
+            insert.Bind("$url", x.ShareUrl);
+            insert.Bind("$share", x.NormalizedShareId);
+            insert.Bind("$code", x.ExtractionCode);
+            insert.Bind("$note", x.Note);
+            insert.Bind("$target", x.TargetPathOverride);
+            insert.Bind("$normalizedTarget", x.NormalizedTargetPathOverride);
+            insert.Bind("$folder", x.CreateFolderName);
+            insert.Bind("$folderMode", x.FolderCreationModeOverride);
+            insert.Bind("$validity", x.GlobalValidityStatus);
+            insert.Bind("$constraint", NullableId(x.CandidateConstraintAccountId));
+            insert.Bind("$status", x.CandidateStatus);
+            insert.Bind("$reserved", NullableId(x.ReservedAccountId));
+            insert.Bind("$expires", NullableTime(x.ReservationExpiresAt));
+            insert.Bind("$created", Time(x.CreatedAt));
+            insert.Bind("$updated", Time(x.UpdatedAt));
+            insert.Bind("$title", x.ResolvedOutputTitle);
+            insert.Execute();
         }
+        return Task.CompletedTask;
     }
 
     public async Task<Page<ResourceItemRecord>> GetResourcesPageAsync(Guid batchJobId, PageQuery query, CancellationToken cancellationToken = default)
@@ -84,68 +78,51 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
         return new(items,total,query.PageNumber,query.PageSize);
     }
 
-    public async Task AddOperationsAsync(IEnumerable<TransferOperationRecord> operations, CancellationToken cancellationToken = default)
+    public Task AddOperationsAsync(IEnumerable<TransferOperationRecord> operations, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(operations);
-        await using var c = Command("INSERT INTO TransferOperations(Id,ResourceItemId,BatchJobId,SequenceNumber,AllocationOrdinal,TargetPath,NormalizedTargetPath,CreateFolderName,AssignedAccountId,AllocationSource,Status,OutcomeKind,AttemptCount,OperationFingerprint,ConfirmationDescriptorJson,AdapterRequestId,RemoteItemIdsJson,SubmitState,TargetSlotState,TargetSlotReservedAt,DailyCountedAt,SubmitStartedAt,LastErrorCode,LastErrorMessage,LeaseExpiresAt,CreatedAt,UpdatedAt,ExecutionEngineVersion,BrowserFamily,ProfileId,InstallationId,SessionId,AcceptanceOnly,UnknownResubmissionCount) VALUES($id,$resource,$job,$sequence,$ordinal,$target,$normalized,$folder,$account,$source,$status,$outcome,$attempt,$fingerprint,$confirmation,$request,$remote,$submit,$slot,$reserved,$counted,$started,$errorCode,$errorMessage,$lease,$created,$updated,$engine,$browserFamily,$profile,$installation,$session,$acceptance,$unknownResubmission);");
-        var id = c.Parameters.Add("$id", SqliteType.Text);
-        var resource = c.Parameters.Add("$resource", SqliteType.Text);
-        var job = c.Parameters.Add("$job", SqliteType.Text);
-        var sequence = c.Parameters.Add("$sequence", SqliteType.Integer);
-        var ordinal = c.Parameters.Add("$ordinal", SqliteType.Integer);
-        var target = c.Parameters.Add("$target", SqliteType.Text);
-        var normalized = c.Parameters.Add("$normalized", SqliteType.Text);
-        var folder = c.Parameters.Add("$folder", SqliteType.Text);
-        var account = c.Parameters.Add("$account", SqliteType.Text);
-        var source = c.Parameters.Add("$source", SqliteType.Text);
-        var status = c.Parameters.Add("$status", SqliteType.Text);
-        var outcome = c.Parameters.Add("$outcome", SqliteType.Text);
-        var attempt = c.Parameters.Add("$attempt", SqliteType.Integer);
-        var fingerprint = c.Parameters.Add("$fingerprint", SqliteType.Text);
-        var confirmation = c.Parameters.Add("$confirmation", SqliteType.Text);
-        var request = c.Parameters.Add("$request", SqliteType.Text);
-        var remote = c.Parameters.Add("$remote", SqliteType.Text);
-        var submit = c.Parameters.Add("$submit", SqliteType.Text);
-        var slot = c.Parameters.Add("$slot", SqliteType.Text);
-        var reserved = c.Parameters.Add("$reserved", SqliteType.Text);
-        var counted = c.Parameters.Add("$counted", SqliteType.Text);
-        var started = c.Parameters.Add("$started", SqliteType.Text);
-        var errorCode = c.Parameters.Add("$errorCode", SqliteType.Text);
-        var errorMessage = c.Parameters.Add("$errorMessage", SqliteType.Text);
-        var lease = c.Parameters.Add("$lease", SqliteType.Text);
-        var created = c.Parameters.Add("$created", SqliteType.Text);
-        var updated = c.Parameters.Add("$updated", SqliteType.Text);
-        var engine = c.Parameters.Add("$engine", SqliteType.Text);
-        var browserFamily = c.Parameters.Add("$browserFamily", SqliteType.Text);
-        var profile = c.Parameters.Add("$profile", SqliteType.Text);
-        var installation = c.Parameters.Add("$installation", SqliteType.Text);
-        var managedSession = c.Parameters.Add("$session", SqliteType.Text);
-        var acceptance = c.Parameters.Add("$acceptance", SqliteType.Integer);
-        var unknownResubmission = c.Parameters.Add("$unknownResubmission", SqliteType.Integer);
-        c.Prepare();
+        using var insert = new PreparedInsert(Transaction, "INSERT INTO TransferOperations(Id,ResourceItemId,BatchJobId,SequenceNumber,AllocationOrdinal,TargetPath,NormalizedTargetPath,CreateFolderName,AssignedAccountId,AllocationSource,Status,OutcomeKind,AttemptCount,OperationFingerprint,ConfirmationDescriptorJson,AdapterRequestId,RemoteItemIdsJson,SubmitState,TargetSlotState,TargetSlotReservedAt,DailyCountedAt,SubmitStartedAt,LastErrorCode,LastErrorMessage,LeaseExpiresAt,CreatedAt,UpdatedAt,ExecutionEngineVersion,BrowserFamily,ProfileId,InstallationId,SessionId,AcceptanceOnly,UnknownResubmissionCount) VALUES($id,$resource,$job,$sequence,$ordinal,$target,$normalized,$folder,$account,$source,$status,$outcome,$attempt,$fingerprint,$confirmation,$request,$remote,$submit,$slot,$reserved,$counted,$started,$errorCode,$errorMessage,$lease,$created,$updated,$engine,$browserFamily,$profile,$installation,$session,$acceptance,$unknownResubmission);");
         foreach (var x in operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            id.Value = Id(x.Id); resource.Value = Id(x.ResourceItemId); job.Value = Id(x.BatchJobId);
-            sequence.Value = x.SequenceNumber; ordinal.Value = x.AllocationOrdinal; target.Value = x.TargetPath;
-            normalized.Value = x.NormalizedTargetPath; folder.Value = x.CreateFolderName; account.Value = Id(x.AssignedAccountId);
-            source.Value = x.AllocationSource; status.Value = x.Status; outcome.Value = x.OutcomeKind ?? (object)DBNull.Value;
-            attempt.Value = x.AttemptCount; fingerprint.Value = x.OperationFingerprint;
-            confirmation.Value = x.ConfirmationDescriptorJson ?? (object)DBNull.Value;
-            request.Value = x.AdapterRequestId ?? (object)DBNull.Value; remote.Value = x.RemoteItemIdsJson ?? (object)DBNull.Value;
-            submit.Value = x.SubmitState; slot.Value = x.TargetSlotState; reserved.Value = NullableTime(x.TargetSlotReservedAt);
-            counted.Value = NullableTime(x.DailyCountedAt); started.Value = NullableTime(x.SubmitStartedAt);
-            errorCode.Value = x.LastErrorCode ?? (object)DBNull.Value; errorMessage.Value = x.LastErrorMessage ?? (object)DBNull.Value;
-            lease.Value = NullableTime(x.LeaseExpiresAt); created.Value = Time(x.CreatedAt); updated.Value = Time(x.UpdatedAt);
-            engine.Value = SqliteExecutionProfileSnapshotCodec.FormatEngine(x.ExecutionProfile.Engine);
-            browserFamily.Value = SqliteExecutionProfileSnapshotCodec.FormatFamily(x.ExecutionProfile.BrowserFamily);
-            profile.Value = x.ExecutionProfile.ProfileId;
-            installation.Value = NullableId(x.ExecutionProfile.InstallationId);
-            managedSession.Value = NullableId(x.ExecutionProfile.SessionId);
-            acceptance.Value = x.AcceptanceOnly ? 1 : 0;
-            unknownResubmission.Value = x.UnknownResubmissionCount;
-            await c.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            var execution = x.ExecutionProfile;
+            insert.Bind("$id", Id(x.Id));
+            insert.Bind("$resource", Id(x.ResourceItemId));
+            insert.Bind("$job", Id(x.BatchJobId));
+            insert.Bind("$sequence", x.SequenceNumber);
+            insert.Bind("$ordinal", x.AllocationOrdinal);
+            insert.Bind("$target", x.TargetPath);
+            insert.Bind("$normalized", x.NormalizedTargetPath);
+            insert.Bind("$folder", x.CreateFolderName);
+            insert.Bind("$account", Id(x.AssignedAccountId));
+            insert.Bind("$source", x.AllocationSource);
+            insert.Bind("$status", x.Status);
+            insert.Bind("$outcome", x.OutcomeKind);
+            insert.Bind("$attempt", x.AttemptCount);
+            insert.Bind("$fingerprint", x.OperationFingerprint);
+            insert.Bind("$confirmation", x.ConfirmationDescriptorJson);
+            insert.Bind("$request", x.AdapterRequestId);
+            insert.Bind("$remote", x.RemoteItemIdsJson);
+            insert.Bind("$submit", x.SubmitState);
+            insert.Bind("$slot", x.TargetSlotState);
+            insert.Bind("$reserved", NullableTime(x.TargetSlotReservedAt));
+            insert.Bind("$counted", NullableTime(x.DailyCountedAt));
+            insert.Bind("$started", NullableTime(x.SubmitStartedAt));
+            insert.Bind("$errorCode", x.LastErrorCode);
+            insert.Bind("$errorMessage", x.LastErrorMessage);
+            insert.Bind("$lease", NullableTime(x.LeaseExpiresAt));
+            insert.Bind("$created", Time(x.CreatedAt));
+            insert.Bind("$updated", Time(x.UpdatedAt));
+            insert.Bind("$engine", SqliteExecutionProfileSnapshotCodec.FormatEngine(execution.Engine));
+            insert.Bind("$browserFamily", SqliteExecutionProfileSnapshotCodec.FormatFamily(execution.BrowserFamily));
+            insert.Bind("$profile", execution.ProfileId);
+            insert.Bind("$installation", NullableId(execution.InstallationId));
+            insert.Bind("$session", NullableId(execution.SessionId));
+            insert.Bind("$acceptance", x.AcceptanceOnly ? 1 : 0);
+            insert.Bind("$unknownResubmission", x.UnknownResubmissionCount);
+            insert.Execute();
         }
+        return Task.CompletedTask;
     }
 
     public async Task<Page<TransferOperationRecord>> GetOperationsPageAsync(Guid batchJobId, PageQuery query, CancellationToken cancellationToken = default)
@@ -725,7 +702,7 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
         await ExecuteControlAsync("SAVEPOINT add_share_operations;", cancellationToken).ConfigureAwait(false);
         try
         {
-            await using (var command = Command("""
+            using (var command = new PreparedInsert(Transaction, """
                 INSERT INTO ShareOperations(Id,TransferOperationId,ResourceItemId,BatchJobId,AccountId,OutputOrdinal,Status,
                   ExactItemSetFingerprint,SettingsFingerprint,Generation,RequestDescriptorJson,AdapterRequestId,SubmissionAcceptance,AttemptCount,
                   LeaseGeneration,LeaseExpiresAt,SubmitStartedAt,NextReconcileAt,LastErrorCode,LastErrorMessage,CreatedAt,UpdatedAt,
@@ -735,17 +712,11 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
                   $engine,$browserFamily,$profile,$installation,$session);
                 """))
             {
-                var prepared = false;
                 foreach (var value in operationSnapshot)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    BindShareOperation(command, value, add: !prepared);
-                    if (!prepared)
-                    {
-                        command.Prepare();
-                        prepared = true;
-                    }
-                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    BindShareOperation(command, value);
+                    command.Execute();
                 }
             }
 
@@ -775,16 +746,15 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
 
             await ValidatePersistedExactRemoteItemsAsync(operationSnapshot, itemCounts, nameof(remoteItems), cancellationToken)
                 .ConfigureAwait(false);
-            var evidenceIds = operationSnapshot.Select((_, index) => $"$evidence{index}").ToArray();
-            await using (var evidence = Command($"""
+            var evidenceIds = JsonSerializer.Serialize(operationSnapshot.Select(x => Id(x.Id)));
+            await using (var evidence = Command("""
                 UPDATE ShareOperationGenerations
                 SET ExactItemCount=(SELECT COUNT(*) FROM ShareOperationRemoteItems item
                   WHERE item.ShareOperationId=ShareOperationGenerations.ShareOperationId)
-                WHERE ShareOperationId IN ({string.Join(',', evidenceIds)}) AND ExactItemCount IS NULL;
+                WHERE ShareOperationId IN (SELECT value FROM json_each($ids)) AND ExactItemCount IS NULL;
                 """))
             {
-                for (var index = 0; index < operationSnapshot.Length; index++)
-                    Add(evidence, evidenceIds[index], Id(operationSnapshot[index].Id));
+                Add(evidence, "$ids", evidenceIds);
                 evidence.Prepare();
                 if (await evidence.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != operationSnapshot.Length)
                     throw new InvalidOperationException("The complete exact-item evidence could not be sealed.");
@@ -818,15 +788,13 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
         CancellationToken cancellationToken)
     {
         var expected = operations.ToDictionary(value => value.Id);
-        var ids = operations.Select((_, index) => $"$exact{index}").ToArray();
-        await using var command = Command($"""
+        await using var command = Command("""
             SELECT ShareOperationId,ItemOrdinal,RemoteItemId
             FROM ShareOperationRemoteItems
-            WHERE ShareOperationId IN ({string.Join(',', ids)})
+            WHERE ShareOperationId IN (SELECT value FROM json_each($ids))
             ORDER BY ShareOperationId,CanonicalSortKey;
             """);
-        for (var index = 0; index < operations.Count; index++)
-            Add(command, ids[index], Id(operations[index].Id));
+        Add(command, "$ids", JsonSerializer.Serialize(operations.Select(x => Id(x.Id))));
         command.Prepare();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var verified = new HashSet<Guid>();
@@ -1120,24 +1088,92 @@ public sealed class SqliteJobRepository : SqliteRepositoryBase, IJobRepository, 
             throw new InvalidOperationException("The direct-background batch could not be activated.");
     }
 
-    private static void BindShareOperation(SqliteCommand command, ShareOperationRecord value, bool add)
+    // Microsoft.Data.Sqlite 本身使用的 SQLitePCL。只用于同一写事务中的固定 INSERT。
+    // 参数顺序在每次写入时核对，reset 保留绑定值，相邻行相同的列不用重复编码。
+    private sealed class PreparedInsert : IDisposable
     {
-        Bind(command, "$id", Id(value.Id), add); Bind(command, "$transfer", Id(value.TransferOperationId), add);
-        Bind(command, "$resource", Id(value.ResourceItemId), add); Bind(command, "$batch", Id(value.BatchJobId), add);
-        Bind(command, "$account", Id(value.AccountId), add); Bind(command, "$ordinal", value.OutputOrdinal, add);
-        Bind(command, "$status", value.Status, add); Bind(command, "$fingerprint", value.ExactItemSetFingerprint, add);
-        Bind(command, "$settings", value.SettingsFingerprint, add); Bind(command, "$generation", value.Generation, add);
-        Bind(command, "$descriptor", value.RequestDescriptorJson, add); Bind(command, "$request", value.AdapterRequestId, add);
-        Bind(command, "$acceptance", value.SubmissionAcceptance, add); Bind(command, "$attempts", value.AttemptCount, add);
-        Bind(command, "$leaseGeneration", value.LeaseGeneration, add); Bind(command, "$lease", NullableTime(value.LeaseExpiresAt), add);
-        Bind(command, "$submitted", NullableTime(value.SubmitStartedAt), add); Bind(command, "$reconcile", NullableTime(value.NextReconcileAt), add);
-        Bind(command, "$errorCode", value.LastErrorCode, add); Bind(command, "$errorMessage", value.LastErrorMessage, add);
-        Bind(command, "$created", Time(value.CreatedAt), add); Bind(command, "$updated", Time(value.UpdatedAt), add);
-        Bind(command, "$engine", SqliteExecutionProfileSnapshotCodec.FormatEngine(value.ExecutionProfile.Engine), add);
-        Bind(command, "$browserFamily", SqliteExecutionProfileSnapshotCodec.FormatFamily(value.ExecutionProfile.BrowserFamily), add);
-        Bind(command, "$profile", value.ExecutionProfile.ProfileId, add);
-        Bind(command, "$installation", value.ExecutionProfile.InstallationId is { } installationId ? Id(installationId) : null, add);
-        Bind(command, "$session", value.ExecutionProfile.SessionId is { } sessionId ? Id(sessionId) : null, add);
+        private readonly SQLitePCL.sqlite3 database;
+        private readonly SQLitePCL.sqlite3_stmt statement;
+        private readonly string[] names;
+        private readonly object?[] last;
+        private int column;
+
+        internal PreparedInsert(SqliteTransaction transaction, string sql)
+        {
+            database = transaction.Connection?.Handle ?? throw new InvalidOperationException("写入事务已结束。");
+            Check(SQLite.sqlite3_prepare_v2(database, sql, out var prepared));
+            statement = prepared;
+            names = new string[SQLite.sqlite3_bind_parameter_count(statement)];
+            last = new object?[names.Length];
+            for (var i = 0; i < names.Length; i++)
+                names[i] = SQLite.sqlite3_bind_parameter_name(statement, i + 1).utf8_to_string();
+        }
+
+        private void Check(int rc)
+        {
+            if (rc != SQLite.SQLITE_OK) SqliteException.ThrowExceptionForRC(rc, database);
+        }
+
+        internal void Bind(string name, object? value)
+        {
+            var index = column++;
+            if (index >= names.Length || names[index] != name)
+                throw new InvalidOperationException("写入列与预编译语句不匹配。");
+            if (value is DBNull) value = null;
+            if (Equals(last[index], value)) return;
+            Check(value switch
+            {
+                null => SQLite.sqlite3_bind_null(statement, column),
+                int number => SQLite.sqlite3_bind_int(statement, column, number),
+                long number => SQLite.sqlite3_bind_int64(statement, column, number),
+                string text => SQLite.sqlite3_bind_text(statement, column, text),
+                _ => throw new InvalidOperationException("不支持的批量写入字段类型。")
+            });
+            last[index] = value;
+        }
+
+        internal void Execute()
+        {
+            if (column != names.Length) throw new InvalidOperationException("批量写入缺少字段。");
+            var rc = SQLite.sqlite3_step(statement);
+            if (rc != SQLite.SQLITE_DONE) SqliteException.ThrowExceptionForRC(rc, database);
+            Check(SQLite.sqlite3_reset(statement));
+            column = 0;
+        }
+
+        public void Dispose() => statement.Dispose();
+    }
+
+    private static void BindShareOperation(PreparedInsert command, ShareOperationRecord value)
+    {
+        var execution = value.ExecutionProfile;
+        command.Bind("$id", Id(value.Id));
+        command.Bind("$transfer", Id(value.TransferOperationId));
+        command.Bind("$resource", Id(value.ResourceItemId));
+        command.Bind("$batch", Id(value.BatchJobId));
+        command.Bind("$account", Id(value.AccountId));
+        command.Bind("$ordinal", value.OutputOrdinal);
+        command.Bind("$status", value.Status);
+        command.Bind("$fingerprint", value.ExactItemSetFingerprint);
+        command.Bind("$settings", value.SettingsFingerprint);
+        command.Bind("$generation", value.Generation);
+        command.Bind("$descriptor", value.RequestDescriptorJson);
+        command.Bind("$request", value.AdapterRequestId);
+        command.Bind("$acceptance", value.SubmissionAcceptance);
+        command.Bind("$attempts", value.AttemptCount);
+        command.Bind("$leaseGeneration", value.LeaseGeneration);
+        command.Bind("$lease", NullableTime(value.LeaseExpiresAt));
+        command.Bind("$submitted", NullableTime(value.SubmitStartedAt));
+        command.Bind("$reconcile", NullableTime(value.NextReconcileAt));
+        command.Bind("$errorCode", value.LastErrorCode);
+        command.Bind("$errorMessage", value.LastErrorMessage);
+        command.Bind("$created", Time(value.CreatedAt));
+        command.Bind("$updated", Time(value.UpdatedAt));
+        command.Bind("$engine", SqliteExecutionProfileSnapshotCodec.FormatEngine(execution.Engine));
+        command.Bind("$browserFamily", SqliteExecutionProfileSnapshotCodec.FormatFamily(execution.BrowserFamily));
+        command.Bind("$profile", execution.ProfileId);
+        command.Bind("$installation", execution.InstallationId is { } installationId ? Id(installationId) : null);
+        command.Bind("$session", execution.SessionId is { } sessionId ? Id(sessionId) : null);
     }
 
     private static void Bind(SqliteCommand command, string name, object? value, bool add)

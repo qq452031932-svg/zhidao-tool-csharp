@@ -91,6 +91,8 @@ public sealed class ShareLinkCheckerTests
     [Theory]
     [InlineData("{\"errno\":-62}", true)]
     [InlineData("{\"errno\":9019}", true)]
+    [InlineData("{\"errno\":9019,\"show_msg\":\"验证码已过期\"}", true)]
+    [InlineData("{\"errno\":2,\"show_msg\":\"请求参数不存在\"}", false)]
     [InlineData("{\"errno\":2,\"show_msg\":\"参数错误\"}", false)]
     [InlineData("{\"errno\":99999}", false)]
     [InlineData("{\"shareid\":1}", false)]
@@ -206,6 +208,131 @@ public sealed class ShareLinkCheckerTests
     [InlineData("cmd.exe /c calc")]
     public void OpenUriRejectsAnythingElse(string link) =>
         Assert.Null(BaiduShareLink.BuildOpenUri(link, "ab12", out _));
+
+    private sealed class Receiver : ICollectResultActions
+    {
+        public CollectedRow? Sent { get; private set; }
+        public Task<string> CopyLinksAsync(IReadOnlyList<CollectedRow> rows) => throw new NotSupportedException();
+        public Task<string> ExportAsync(IReadOnlyList<CollectedRow> rows) => throw new NotSupportedException();
+        public Task<string> SendToTransferAsync(IReadOnlyList<CollectedRow> rows)
+        {
+            Sent = Assert.Single(rows);
+            return Task.FromResult("已接收");
+        }
+    }
+
+    [Theory]
+    [InlineData(140, "资源", true, true)]
+    [InlineData(140, "资源", false, true)]
+    [InlineData(140, "资源续集", false, false)]
+    [InlineData(9019, "资源", false, false)]
+    [InlineData(0, "资源", true, false)]
+    public async Task AnswerBackupsOnlyReplaceConfirmedInvalidWithVerifiedSameName(
+        int primaryError, string actualName, bool send, bool replace)
+    {
+        const string backup = "https://pan.baidu.com/s/1MockCodeB";
+        var reads = 0;
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            var uri = request.RequestUri!;
+            string json;
+            if (uri.AbsolutePath == "/share/list") json = ListOk.Replace("资源", actualName);
+            else if (uri.Query.Contains("MockCodeB")) { reads++; json = "{\"errno\":0}"; }
+            else json = "{\"errno\":" + primaryError + "}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        }));
+        using var process = new FakeCollectHelperProcess();
+        var client = CollectHelperClient.Create(process);
+        process.Emit(new { ev = "ready" });
+        await client.WaitUntilReadyAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+        var receiver = new Receiver();
+        await using var model = new CollectViewModel(new FakeCollectHelperSession(client), action => action(),
+            resultActions: receiver, linkChecker: new ShareLinkChecker(http), linkCheckDelay: _ => Task.CompletedTask);
+        model.KeywordText = "资源";
+        model.CookieText = "BDUSS=fixture";
+        await model.StartCommand.ExecuteAsync(null);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Completed += _ => done.TrySetResult();
+        process.Emit(new {
+            ev = "item", name = "资源", link = Link, pwd = "aa11", source = "https://zhidao.baidu.com/question/101.html",
+            backups = new[] { new { link = backup, pwd = "bb22" } },
+        });
+        process.Emit(new { ev = "done", found = 1, stopped = false, stats = new { found = 1 } });
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var row = Assert.Single(model.Resources);
+        model.SetSelectedResults([row]);
+        if (send)
+        {
+            await model.SendToTransferCommand.ExecuteAsync(null);
+            Assert.Same(row, receiver.Sent);
+        }
+        else await model.CheckSelectedLinksCommand.ExecuteAsync(null);
+        Assert.Equal(primaryError == 140 ? 1 : 0, reads);
+        Assert.Equal(replace ? backup : Link, row.Link);
+        Assert.Equal(replace ? "bb22" : "aa11", row.Pwd);
+        Assert.Equal(replace || primaryError == 0 ? CollectLinkStatus.Accessible :
+            primaryError == 140 ? CollectLinkStatus.Invalid : CollectLinkStatus.Undetermined, row.LinkStatus);
+        if (replace) Assert.Contains("备用", row.LinkStatusDetail);
+    }
+
+    [Fact]
+    public async Task StopsPreflightWithoutSendingOrChangingTheRow()
+    {
+        using var process = new FakeCollectHelperProcess();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new Handler(async (_, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException();
+        }));
+        var receiver = new Receiver();
+        await using var model = new CollectViewModel(new FakeCollectHelperSession(CollectHelperClient.Create(process)),
+            action => action(), resultActions: receiver, linkChecker: new ShareLinkChecker(http));
+        var row = new CollectedRow(1, "资源", Link, "aa11", "")
+            { Backups = [new("https://pan.baidu.com/s/1MockCodeB", "bb22")] };
+        model.Resources.Add(row);
+        var running = model.SendToTransferCommand.ExecuteAsync(null);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        model.StopLinkCheckCommand.Execute(null);
+        await running;
+        Assert.Null(receiver.Sent);
+        Assert.Equal(CollectLinkStatus.Unchecked, row.LinkStatus);
+        Assert.Equal(Link, row.Link);
+        Assert.False(model.IsCheckingLinks);
+        Assert.True(model.SendToTransferCommand.CanExecute(null));
+    }
+
+    [Theory]
+    [InlineData("练习册.pdf", true)]
+    [InlineData("练习册.exe", false)]
+    [InlineData("另一本.pdf", false)]
+    public async Task BackupSkipsExistingRowAndChecksSingleFile(string fileName, bool useSecond)
+    {
+        const string used = "https://pan.baidu.com/s/1MockCodeA";
+        const string next = "https://pan.baidu.com/s/1MockCodeB";
+        using var process = new FakeCollectHelperProcess();
+        var calls = new List<string>();
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            var uri = request.RequestUri!;
+            calls.Add(uri.Query);
+            var json = uri.AbsolutePath == "/share/list"
+                ? System.Text.Json.JsonSerializer.Serialize(new { errno = 0, list = new[] { new { server_filename = fileName, isdir = 0 } } })
+                : uri.Query.Contains("MockCodeB") ? "{\"errno\":0}" : "{\"errno\":140}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        }));
+        await using var model = new CollectViewModel(new FakeCollectHelperSession(CollectHelperClient.Create(process)),
+            action => action(), linkChecker: new ShareLinkChecker(http), linkCheckDelay: _ => Task.CompletedTask);
+        var row = new CollectedRow(1, "练习册", Link, "aa11", "")
+            { Backups = [new(used, "cc33"), new(next, "bb22")] };
+        model.Resources.Add(row);
+        model.Resources.Add(new CollectedRow(2, "已入表", used, "cc33", ""));
+        model.SetSelectedResults([row]);
+        await model.CheckSelectedLinksCommand.ExecuteAsync(null);
+        Assert.DoesNotContain(calls, query => query.Contains("MockCodeA"));
+        Assert.Equal(useSecond ? next : Link, row.Link);
+    }
 
     private sealed class FakeBaidu
     {

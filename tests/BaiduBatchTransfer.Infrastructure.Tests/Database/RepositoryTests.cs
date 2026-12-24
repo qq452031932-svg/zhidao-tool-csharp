@@ -415,6 +415,28 @@ public sealed class RepositoryTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public async Task ReusedInsertPreservesUnicodeAndClearsOptionalColumnsBetweenRows()
+    {
+        var factory = await CreateFactoryAsync();
+        var now = DateTimeOffset.UtcNow;
+        var job = new BatchJobRecord(Guid.NewGuid(), "批量写入", "Text", "Distribution", "TaskCount",
+            "ProportionalReduction", 4, 4, "/", "None", "Skip", "Immediate", "Queued", now, null, null, null, 1);
+        var rows = ScaleResources(job.Id, 4, now).ToArray();
+        rows[0] = rows[0] with { Note = "第一行 🗂", ResolvedOutputTitle = "测试", ExtractionCode = "a1B2" };
+        rows[1] = rows[1] with { Note = "", ResolvedOutputTitle = "测试" };
+        rows[3] = rows[3] with { Note = "第一行 🗂", ResolvedOutputTitle = "📁" };
+        await using var unit = await SqliteUnitOfWork.BeginAsync(factory);
+        await unit.Jobs.AddAsync(job);
+        await unit.Jobs.AddResourcesAsync(rows);
+        var read = await unit.Jobs.GetResourcesPageAsync(job.Id, new PageQuery(1, 4));
+        Assert.Equal(rows, read.Items);
+        await Assert.ThrowsAsync<SqliteException>(() => unit.Jobs.AddResourcesAsync([rows[0]]));
+        await unit.RollbackAsync();
+        await using var check = await SqliteUnitOfWork.BeginAsync(factory);
+        Assert.Null(await check.Jobs.GetAsync(job.Id));
+    }
+
+    [Fact]
     public async Task TransferOperationRoundTripsItsManagedExecutionProfileSnapshot()
     {
         var factory = await CreateFactoryAsync();

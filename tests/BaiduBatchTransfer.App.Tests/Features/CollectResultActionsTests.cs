@@ -113,6 +113,37 @@ public sealed class CollectResultActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task HandoffExcludesOnlyConfirmedInvalidAndKeepsOriginalExportIntact()
+    {
+        var ui = new TestUi();
+        var workflow = new RecordingWorkflow();
+        using var import = new ImportViewModel(workflow, new EmptyPreview(), ui);
+        var navigated = false;
+        var actions = new CollectResultActions(ui, ui, ui, import, () => true, () => navigated = true, root);
+        var bad = new CollectedRow(1, "失效样例", "https://pan.baidu.com/s/1Old", "", "");
+        var unknown = new CollectedRow(2, "待确认样例", "https://pan.baidu.com/s/1Maybe", "", "");
+        bad.RestoreStatus((CollectLinkStatus.Invalid, ""));
+        unknown.RestoreStatus((CollectLinkStatus.Undetermined, ""));
+        Assert.Contains("跳过 1 条", await actions.SendToTransferAsync([bad]));
+        Assert.False(navigated);
+        Assert.Null(workflow.ExcelPath);
+        ui.Confirm = false;
+        Assert.Contains("取消", await actions.SendToTransferAsync([bad, unknown]));
+        Assert.Null(workflow.ExcelPath);
+        ui.Confirm = true;
+        var result = await actions.SendToTransferAsync([bad, unknown, Rows[0]]);
+        Assert.Contains("跳过 1 条", result);
+        Assert.Contains("复核", result);
+        using var document = SpreadsheetDocument.Open(workflow.ExcelPath!, false);
+        var text = document.WorkbookPart!.WorksheetParts.Single().Worksheet!.InnerText;
+        Assert.DoesNotContain(bad.Name, text);
+        Assert.Contains(unknown.Name, text);
+        Assert.Contains(Rows[0].Name, text);
+        await actions.CopyLinksAsync([bad, unknown]);
+        Assert.Contains(bad.Link, ui.Clipboard);
+    }
+
+    [Fact]
     public async Task BusyTransferOrDeclinedReplacementDoesNotModifyCurrentImport()
     {
         var ui = new TestUi { Confirm = false };

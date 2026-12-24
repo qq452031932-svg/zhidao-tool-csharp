@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import protocol  # noqa: E402
 from lxds.collect import CollectWorker  # noqa: E402
+from lxds.zhidao_parse import collect_link_key  # noqa: E402
 
 
 class Channel:
@@ -124,12 +125,18 @@ class Session:
             thread.join(timeout)
 
     # --- CollectWorker 的回调 --------------------------------------------
+    def _item_keyword(self, row):
+        owners = getattr(self._worker, "_item_keywords", {})
+        return owners.get(collect_link_key(row.get("资源链接", "")), "")
+
     def _on_item(self, row):
         self._channel.send("item",
                            name=row.get("资源名称", ""),
                            link=row.get("资源链接", ""),
                            pwd=row.get("提取码", ""),
-                           source=row.get("来源链接", ""))
+                           source=row.get("来源链接", ""),
+                           backups=row.get("backups", []),
+                           keyword=self._item_keyword(row))
 
     def _on_restored(self, rows):
         """续采时把断点里的结果重新交给宿主，界面以断点为准重建列表。"""
@@ -139,6 +146,8 @@ class Session:
                                link=row.get("资源链接", ""),
                                pwd=row.get("提取码", ""),
                                source=row.get("来源链接", ""),
+                               backups=row.get("backups", []),
+                               keyword=self._item_keyword(row),
                                restored=True)
         self._channel.send("progress", found=len(rows), target=self._target)
 

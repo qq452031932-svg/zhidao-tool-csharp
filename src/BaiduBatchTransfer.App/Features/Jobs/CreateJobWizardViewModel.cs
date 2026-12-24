@@ -28,6 +28,17 @@ public sealed class CreateJobWizardViewModel : ObservableObject
     private Guid batchJobId;
     private string jobName = "新建批量转存任务";
     private int readyResourceCount;
+    private BatchFilePlan? exclusions;
+    internal PromotionPlan[]? Promotions { get; set; }
+
+    // 只调整本次批次的数量，不改导入草稿。取消预览或确认时可恢复。
+    internal void ApplyFilePlan(BatchFilePlan? plan, int count)
+    {
+        exclusions = plan;
+        readyResourceCount = count;
+        InvalidateConfirmation();
+        RaiseAll();
+    }
     private bool hasExcelAccountColumn;
     private int unresolvedAccountMappingCount;
     private readonly HashSet<Guid> mappedAccountIds = [];
@@ -970,9 +981,26 @@ public sealed class CreateJobWizardViewModel : ObservableObject
         var draft = BuildDraft();
         var session = importSessionId;
         var generation = draftGeneration;
+        var insertion = "";
+        if (draft.Promotions is { Length: > 0 } plans)
+        {
+            var first = plans[0];
+            var scope = first.Depth == 0 ? "资源文件夹" :
+                (first.ChildrenOnly ? "仅子目录" : "资源文件夹及子目录") + $"（向下 {first.Depth} 层）";
+            var entries = plans.Take(4).Select(p =>
+            {
+                var name = Accounts.First(a => a.AccountId == p.AccountId).DisplayName;
+                var files = string.Join("、", p.Assets.Take(3).Select(a => a.File.Name));
+                if (files.Length > 64) files = files[..64] + "…";
+                return $"{name} · {files}" + (p.Assets.Length > 3 ? $" 等 {p.Assets.Length} 份" : "");
+            });
+            insertion = $"\n\n已开启广告插入 · {PromotionPlan.Modes[first.Mode]} · {scope}\n" +
+                string.Join("\n", entries) + (plans.Length > 4 ? $"\n共 {plans.Length} 个账号" : "") +
+                "\n转存成功后会在分享前复制素材。纯文件跳过，插入失败将停止该项分享。\n\n";
+        }
         var confirmed = await dialogService.ConfirmAsync(
             "最终确认",
-            $"将开始转存“{JobName}”，包含 {ConfirmedResourceCount:N0} 个资源、{ConfirmedOperationCount:N0} 次转存操作。确认继续吗？",
+            $"将开始转存“{JobName}”，包含 {ConfirmedResourceCount:N0} 个资源、{ConfirmedOperationCount:N0} 次转存操作。{insertion}确认继续吗？",
             cancellationToken);
         if (!confirmed)
         {
@@ -1099,7 +1127,7 @@ public sealed class CreateJobWizardViewModel : ObservableObject
             AcceptanceOnly,
             AcceptanceOnly ? AcceptanceResultDirectory : DirectBackground ? ResultDirectory : null,
             DirectBackground,
-            MaxConcurrency);
+            MaxConcurrency) { Exclusions = exclusions, Promotions = this.Promotions };
     }
 
     private static void ValidateSelectionDecisions(
