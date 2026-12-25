@@ -280,6 +280,14 @@ public sealed class LocalImportWorkflow(
         return await LoadResultAsync(row.ImportSessionId, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<ImportWorkflowResult> ExcludeIssuesAsync(
+        Guid sessionId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        await editingService.ExcludeIssuesAsync(sessionId, ids, TransferMode.Distribution, cancellationToken)
+            .ConfigureAwait(false);
+        return await LoadResultAsync(sessionId, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<ImportWorkflowResult> DeleteRowAsync(Guid rowId, CancellationToken cancellationToken)
     {
         await using var unit = await unitOfWorkFactory.BeginAsync(cancellationToken).ConfigureAwait(false);

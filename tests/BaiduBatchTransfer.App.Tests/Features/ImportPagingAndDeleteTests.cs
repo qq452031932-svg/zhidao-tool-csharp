@@ -307,14 +307,14 @@ public sealed class ImportPagingAndDeleteTests
     });
 
     [Fact]
-    public async Task ConflictsOnlyListsJustTheConflictsAndDeletingThemAllReturnsToEverything()
+    public async Task IssueFilterIncludesConflictsAndClearsAfterLastIssueIsProcessed()
     {
         var (vm, draft, _) = await CreateAsync(rows: 250);
         draft.MarkConflict(40, 130, 131);
         await vm.LoadNextPageCommand.ExecuteAsync(null);
-        Assert.True(vm.CanFilterConflicts);
+        Assert.True(vm.CanFilterIssues);
 
-        vm.ShowConflictsOnly = true;
+        vm.ShowIssuesOnly = true;
 
         Assert.Equal(new[] { 80, 260, 262 }, vm.Rows.Select(row => row.SourceRowNumber));
         Assert.Equal(new long[] { 1, 2, 3 }, vm.Rows.Select(row => row.DisplayOrdinal));
@@ -325,7 +325,7 @@ public sealed class ImportPagingAndDeleteTests
 
         vm.SelectedRow = vm.Rows[1];
         await vm.DeleteSelectedRowCommand.ExecuteAsync(null);
-        Assert.True(vm.ShowConflictsOnly);
+        Assert.True(vm.ShowIssuesOnly);
         Assert.Equal(new[] { 80, 262 }, vm.Rows.Select(row => row.SourceRowNumber));
         Assert.Equal(250, vm.TotalRows + 1);
 
@@ -336,8 +336,8 @@ public sealed class ImportPagingAndDeleteTests
 
         vm.SelectedRow = vm.Rows[0];
         await vm.DeleteSelectedRowCommand.ExecuteAsync(null);
-        Assert.False(vm.ShowConflictsOnly);
-        Assert.Equal("没有冲突记录了，已显示全部记录。", vm.StatusMessage);
+        Assert.False(vm.ShowIssuesOnly);
+        Assert.Equal("问题已处理完，已显示全部记录。", vm.StatusMessage);
         Assert.Equal(100, vm.Rows.Count);
         Assert.Equal(1, vm.Rows[0].DisplayOrdinal);
         Assert.Equal(248, vm.TotalRows);
@@ -345,18 +345,18 @@ public sealed class ImportPagingAndDeleteTests
     }
 
     [Fact]
-    public async Task ConflictsOnlyWithNothingToShowSwitchesItselfBackOff()
+    public async Task IssuesOnlyWithNothingToShowSwitchesItselfBackOff()
     {
         var (vm, _, _) = await CreateAsync(rows: 5);
         var notified = 0;
-        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ImportViewModel.ShowConflictsOnly)) notified++; };
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ImportViewModel.ShowIssuesOnly)) notified++; };
 
-        vm.ShowConflictsOnly = true;
+        vm.ShowIssuesOnly = true;
 
-        Assert.False(vm.ShowConflictsOnly);
+        Assert.False(vm.ShowIssuesOnly);
         Assert.Equal(2, notified);
         Assert.Equal(5, vm.Rows.Count);
-        Assert.Equal("没有冲突记录了，已显示全部记录。", vm.StatusMessage);
+        Assert.Equal("问题已处理完，已显示全部记录。", vm.StatusMessage);
     }
 
     [Fact]
@@ -364,16 +364,16 @@ public sealed class ImportPagingAndDeleteTests
     {
         var (vm, draft, _) = await CreateAsync(rows: 250);
         draft.MarkConflict(7);
-        vm.ShowConflictsOnly = true;
+        vm.ShowIssuesOnly = true;
         Assert.Single(vm.Rows);
 
-        vm.ShowConflictsOnly = false;
+        vm.ShowIssuesOnly = false;
         Assert.Equal(100, vm.Rows.Count);
         Assert.Equal("第 1/3 页", vm.PageText);
 
-        vm.ShowConflictsOnly = true;
+        vm.ShowIssuesOnly = true;
         vm.AttachSession(Guid.NewGuid());
-        Assert.False(vm.ShowConflictsOnly);
+        Assert.False(vm.ShowIssuesOnly);
     }
 
     [Fact]
@@ -381,11 +381,11 @@ public sealed class ImportPagingAndDeleteTests
     {
         var draft = new Draft(3);
         using var vm = new ImportViewModel(draft, draft, new Dialog());
-        Assert.False(vm.CanFilterConflicts);
+        Assert.False(vm.CanFilterIssues);
 
-        vm.ShowConflictsOnly = true;
+        vm.ShowIssuesOnly = true;
 
-        Assert.False(vm.ShowConflictsOnly);
+        Assert.False(vm.ShowIssuesOnly);
     }
 
     [Fact]
@@ -419,15 +419,15 @@ public sealed class ImportPagingAndDeleteTests
     {
         var (vm, draft, _) = await CreateAsync(rows: 250);
         draft.MarkConflict(3, 77, 140, 141, 249);
-        vm.ShowConflictsOnly = true;
+        vm.ShowIssuesOnly = true;
         Assert.Equal(5, vm.Rows.Count);
 
         vm.SetSelectedRows(vm.Rows.ToArray());
         await vm.DeleteSelectedRowCommand.ExecuteAsync(null);
 
         Assert.Equal(5, Assert.Single(draft.DeletedTogether).Length);
-        Assert.False(vm.ShowConflictsOnly);
-        Assert.Equal("没有冲突记录了，已显示全部记录。", vm.StatusMessage);
+        Assert.False(vm.ShowIssuesOnly);
+        Assert.Equal("问题已处理完，已显示全部记录。", vm.StatusMessage);
         Assert.Equal(245, vm.TotalRows);
         Assert.DoesNotContain(draft.Rows, row => row.Disposition == "Conflict");
     }
@@ -476,6 +476,101 @@ public sealed class ImportPagingAndDeleteTests
         Assert.Empty(draft.DeletedTogether);
         Assert.Empty(draft.Deleted);
         Assert.Equal(5, draft.Rows.Count);
+    }
+
+    [Fact]
+    public void ActualIssueTableSelectsAcrossPagesAndHonoursManualChangesAndCancellation() => TransferPendingSelectionTests.OnSta(() =>
+    {
+        var draft = new Draft(230);
+        draft.MarkConflict(Enumerable.Range(20, 203).ToArray());
+        var dialog = new Dialog { Answer = false };
+        using var vm = new ImportViewModel(draft, draft, dialog);
+        vm.AttachSession(draft.SessionId);
+        vm.LoadFirstPageAsync().GetAwaiter().GetResult();
+        var view = TransferPendingSelectionTests.LoadPendingTable(vm);
+        var grid = TransferPendingSelectionTests.Descendants(view).OfType<System.Windows.Controls.DataGrid>().Single();
+        BaiduBatchTransfer.App.Features.Transfers.PendingRowContextMenu.Attach(grid, vm);
+        void Pump()
+        {
+            view.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            view.UpdateLayout();
+        }
+        var filter = TransferPendingSelectionTests.Descendants(view).OfType<System.Windows.Controls.CheckBox>()
+            .Single(box => box.Name == "IssuesOnlyCheckBox");
+        filter.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+        Pump();
+        Assert.True(vm.ShowIssuesOnly);
+        Assert.Equal("只看问题（203）", filter.Content);
+        var buttons = TransferPendingSelectionTests.Descendants(view).OfType<System.Windows.Controls.Button>().ToArray();
+        var selectAll = buttons.Single(b => b.Command == vm.SelectAllIssuesCommand);
+        var exclude = buttons.Single(b => b.Command == vm.ExcludeIssuesCommand);
+        Assert.True(selectAll.IsEnabled);
+        Assert.False(exclude.IsEnabled);
+        Assert.Empty(grid.SelectedItems);
+        vm.SelectAllIssuesCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Pump();
+        Assert.Equal(203, vm.SelectedIssueCount);
+        Assert.Equal(100, grid.SelectedItems.Count);
+        Assert.Equal("一键排除（203）", exclude.Content);
+        Assert.True(exclude.IsEnabled);
+        Assert.False(vm.DeleteSelectedRowCommand.CanExecute(null));
+        Assert.DoesNotContain(buttons, b => b.Command == vm.ToggleSelectedExclusionCommand);
+        Assert.True(exclude.TranslatePoint(new System.Windows.Point(exclude.ActualWidth, 0), view).X <= 714.5);
+        Assert.True(selectAll.TranslatePoint(new System.Windows.Point(selectAll.ActualWidth, 0), view).X
+            <= buttons.Single(b => Equals(b.Content, "刷新")).TranslatePoint(new System.Windows.Point(), view).X);
+        vm.LoadNextPageAsync().GetAwaiter().GetResult();
+        Pump();
+        Assert.Equal(100, grid.SelectedItems.Count);
+        var keep = vm.Rows[2];
+        grid.SelectedItems.Remove(keep);
+        Pump();
+        Assert.Equal(99, grid.SelectedItems.Count);
+        Assert.Equal(202, vm.SelectedIssueCount);
+        vm.LoadNextPageAsync().GetAwaiter().GetResult();
+        Pump();
+        Assert.Equal(3, grid.SelectedItems.Count);
+        vm.ExcludeIssuesCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Assert.Contains("202", Assert.Single(dialog.Confirmations));
+        Assert.Contains("其他页", dialog.Confirmations[0]);
+        Assert.Empty(draft.Exclusions);
+        vm.LoadPreviousPageAsync().GetAwaiter().GetResult();
+        Pump();
+        Assert.Equal(99, grid.SelectedItems.Count);
+        Assert.False(grid.SelectedItems.Contains(keep));
+        dialog.Answer = true;
+        vm.ExcludeIssuesCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Pump();
+        var applied = Assert.Single(draft.Exclusions);
+        Assert.Equal(202, applied.Length);
+        Assert.DoesNotContain(keep.RowId, applied);
+        Assert.Same(keep, Assert.Single(vm.Rows));
+        Assert.Equal(0, vm.SelectedIssueCount);
+        Assert.Empty(grid.SelectedItems);
+        Assert.Empty(draft.Deleted);
+    });
+
+    [Fact]
+    public async Task AllIssuesCanBeClearedAndChangedSelectionsCannotBeConfirmed()
+    {
+        var (vm, draft, dialog) = await CreateAsync(210);
+        draft.MarkConflict(5, 205);
+        vm.ShowIssuesOnly = true;
+        await vm.SelectAllIssuesCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.SelectedIssueCount);
+        await vm.SelectAllIssuesCommand.ExecuteAsync(null);
+        Assert.Equal(0, vm.SelectedIssueCount);
+        Assert.False(vm.ExcludeIssuesCommand.CanExecute(null));
+        await vm.SelectAllIssuesCommand.ExecuteAsync(null);
+        dialog.OnConfirm = () => vm.SetSelectedRows([vm.Rows[1]]);
+        await vm.ExcludeIssuesCommand.ExecuteAsync(null);
+        Assert.Empty(draft.Exclusions);
+        vm.ShowIssuesOnly = false;
+        Assert.Equal(0, vm.SelectedIssueCount);
+        draft.FailNextLoad = true;
+        vm.ShowIssuesOnly = true;
+        Assert.False(vm.ShowIssuesOnly);
+        Assert.False(vm.ExcludeIssuesCommand.CanExecute(null));
+        Assert.True(vm.LoadNextPageCommand.CanExecute(null));
     }
 
     [Fact]
@@ -553,11 +648,31 @@ public sealed class ImportPagingAndDeleteTests
                 FailNextLoad = false;
                 throw new InvalidOperationException("Injected page failure.");
             }
-            var listed = Rows.Where(row => request.Disposition is null || row.Disposition == request.Disposition).ToArray();
+            var listed = Rows.Where(row => request.IssuesOnly
+                ? row.Disposition is "Invalid" or "Conflict" or "Duplicate" or "NeedsResolution"
+                : request.Disposition is null || row.Disposition == request.Disposition).ToArray();
             var remaining = listed.Where(row => row.SourceRowNumber > (request.AfterSourceRowNumber ?? 0)).ToArray();
             var items = remaining.Take(request.PageSize).ToArray();
             return Task.FromResult(new ImportPreviewPage(
                 items, listed.Length, remaining.Length > items.Length ? items[^1].SourceRowNumber : null));
+        }
+
+        public Task<HashSet<Guid>> LoadIssueIdsAsync(Guid sessionId, CancellationToken token) =>
+            Task.FromResult(Rows.Where(row => row.Disposition == "Conflict").Select(row => row.RowId).ToHashSet());
+
+        public List<Guid[]> Exclusions { get; } = [];
+
+        public Task<ImportWorkflowResult> ExcludeIssuesAsync(Guid sessionId, IReadOnlyCollection<Guid> ids, CancellationToken token)
+        {
+            Assert.Equal(SessionId, sessionId);
+            Exclusions.Add(ids.ToArray());
+            foreach (var id in ids)
+            {
+                var index = Rows.FindIndex(row => row.RowId == id);
+                Assert.Equal("Conflict", Rows[index].Disposition);
+                Rows[index] = Restate(Rows[index], "已排除", "Excluded");
+            }
+            return Result();
         }
 
         /// <summary>把第 N 条（从 1 数）标成冲突。</summary>

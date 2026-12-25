@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using BaiduBatchTransfer.App.Features.Imports;
 using BaiduBatchTransfer.App.Features.Jobs;
 
 namespace BaiduBatchTransfer.App.Features.Transfers;
@@ -42,7 +43,7 @@ public partial class TransferWorkspaceView : UserControl
             else return;
             args.Handled = true;
         };
-        PendingRowContextMenu.Attach(PendingLinksGrid, viewModel.Import.SetSelectedRows);
+        PendingRowContextMenu.Attach(PendingLinksGrid, viewModel.Import);
     }
 }
 
@@ -52,6 +53,21 @@ public partial class TransferWorkspaceView : UserControl
 /// </summary>
 internal static class PendingRowContextMenu
 {
+    public static void Attach(DataGrid grid, ImportViewModel model)
+    {
+        Attach(grid, model.SetSelectedRows);
+        model.RestoreIssueSelection += () =>
+        {
+            grid.UnselectAll();
+            if (model.Rows.Count == 0 || model.SelectedIssueCount == 0) return;
+            if (model.Rows.All(row => model.IsIssueSelected(row.RowId)))
+                grid.SelectAll();
+            else
+                foreach (var row in model.Rows)
+                    if (model.IsIssueSelected(row.RowId)) grid.SelectedItems.Add(row);
+        };
+    }
+
     public static void Attach(DataGrid grid, Action<IEnumerable<ImportPreviewRow>>? selectionChanged = null)
     {
         if (selectionChanged is not null)

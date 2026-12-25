@@ -356,11 +356,11 @@
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn Header="原分享链接" Binding="{Binding ShareUrl}" Width="2*" />
+                                        <DataGridTextColumn Header="原分享链接" Binding="{Binding DisplayShareUrl}" Width="2*" />
                                         <DataGridTextColumn Header="原提取码" Binding="{Binding ExtractionCode}" Width="82" />
                                         <DataGridTextColumn Header="指定账号" Binding="{Binding RequestedAccountName}" Width="110" />
                                         <DataGridTextColumn Header="解析状态" Binding="{Binding PrecheckText}" Width="100" />
-                                        <DataGridTextColumn Header="处理状态" Binding="{Binding DisplayDispositionText}" Width="140" />
+                                        <DataGridTextColumn Header="处理状态" Binding="{Binding DisplayDispositionText}" Width="170" />
                                     </DataGrid.Columns>
                                 </DataGrid>
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,30,0,0" IsHitTestVisible="False">
@@ -369,7 +369,7 @@
                                             <Setter Property="Visibility" Value="Collapsed"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Import.Rows.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
-                                                <DataTrigger Binding="{Binding Import.ShowConflictsOnly}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding Import.ShowIssuesOnly}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </StackPanel.Style>
@@ -382,7 +382,7 @@
                                         <Style TargetType="Grid">
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Import.Rows.Count}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                <DataTrigger Binding="{Binding Import.ShowConflictsOnly}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding Import.ShowIssuesOnly}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Grid.Style>
@@ -404,14 +404,39 @@
                                              ToolTip="修改所选记录的提取码" VerticalContentAlignment="Center" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
                                         <Button Content="保存修改" Command="{Binding Import.SaveSelectedRowCommand}" />
-                                        <Button Content="{Binding Import.SelectedExclusionActionText}"
-                                                Command="{Binding Import.ToggleSelectedExclusionCommand}" Margin="0" />
+                                        <Button Margin="0">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                    <Setter Property="Content" Value="{Binding Import.SelectedExclusionActionText}"/>
+                                                    <Setter Property="Command" Value="{Binding Import.ToggleSelectedExclusionCommand}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Import.ShowIssuesOnly}" Value="True">
+                                                            <Setter Property="Content" Value="{Binding Import.ExcludeIssuesText}"/>
+                                                            <Setter Property="Command" Value="{Binding Import.ExcludeIssuesCommand}"/>
+                                                            <Setter Property="ToolTip" Value="仅排除选中的问题记录，确认后生效。可在全部记录中恢复。"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                     </StackPanel>
-                                    <CheckBox x:Name="ConflictsOnlyCheckBox" Grid.Row="1" Content="只看冲突"
-                                              IsChecked="{Binding Import.ShowConflictsOnly, Mode=TwoWay}"
-                                              IsEnabled="{Binding Import.CanFilterConflicts}"
-                                              VerticalAlignment="Center" Margin="2,6,0,0"
-                                              ToolTip="只列出「冲突待处理」的记录：同一个链接出现多次且提取码等设置不一致。排除或删除多余的那几条后才能开始转存。按住 Ctrl 或 Shift 可多选，Ctrl+A 选中本页全部，再右键一起删除。" />
+                                    <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,6,0,0">
+                                        <CheckBox x:Name="IssuesOnlyCheckBox" Content="{Binding Import.IssueFilterText}"
+                                                  IsChecked="{Binding Import.ShowIssuesOnly, Mode=TwoWay}"
+                                                  IsEnabled="{Binding Import.CanFilterIssues}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                  ToolTip="查看整批导入中的异常、重复、设置冲突、账号未匹配和解析问题。已排除的记录不再显示。" />
+                                        <Button Content="{Binding Import.SelectIssuesText}" Command="{Binding Import.SelectAllIssuesCommand}"
+                                                Padding="8,2" Margin="0" ToolTip="跨页选择整批问题记录，也可按 Ctrl 或 Shift 多选。">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Import.ShowIssuesOnly}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </StackPanel>
                                     <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal"
                                                 HorizontalAlignment="Right" Margin="0,6,0,0">
                                         <TextBlock Text="{Binding Import.PageText}" VerticalAlignment="Center" Margin="0,0,10,0"

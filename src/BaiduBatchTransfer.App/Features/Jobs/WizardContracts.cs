@@ -70,7 +70,8 @@ public sealed record ImportPreviewPageRequest(
     int PageSize,
     long? AfterSourceRowNumber = null,
     string? Disposition = null,
-    string? PrecheckStatus = null);
+    string? PrecheckStatus = null,
+    bool IssuesOnly = false);
 
 public sealed record ImportPreviewRow(
     Guid RowId,
@@ -83,6 +84,9 @@ public sealed record ImportPreviewRow(
     string Disposition = "",
     string? PrecheckStatus = null) : System.ComponentModel.INotifyPropertyChanged
 {
+    // WPF 用哈希定位选中的行。绑定订阅、序号和运行状态都会变，不能让这些变化影响查找。
+    public override int GetHashCode() => RowId.GetHashCode();
+
     private string? runtimeStatusText;
     /// <summary>当前导入预览的连续序号；来源行号仍用于追溯和分页。</summary>
     public long DisplayOrdinal { get; internal set; }
@@ -99,22 +103,30 @@ public sealed record ImportPreviewRow(
             PropertyChanged?.Invoke(this, new(nameof(DisplayDispositionText)));
         }
     }
-    public string DisplayDispositionText => RuntimeStatusText ?? DispositionText;
+    public string? IssueReason { get; init; }
+    public string DisplayDispositionText => RuntimeStatusText ?? IssueReason ?? DispositionText;
+    public string DisplayShareUrl => string.IsNullOrWhiteSpace(ShareUrl) ? $"来源第 {SourceRowNumber} 行" : ShareUrl;
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 }
 
 public sealed record ImportPreviewPage(
     IReadOnlyList<ImportPreviewRow> Items,
     long TotalCount,
-    long? NextSourceRowNumber);
+    long? NextSourceRowNumber,
+    long? IssueCount = null);
 
 public interface IImportPreviewPageSource
 {
     Task<ImportPreviewPage> LoadAsync(ImportPreviewPageRequest request, CancellationToken cancellationToken);
+    Task<HashSet<Guid>> LoadIssueIdsAsync(Guid sessionId, CancellationToken token) =>
+        throw new NotSupportedException();
 }
 
 public sealed class ImportPreviewPageSource(ImportPageQuery query) : IImportPreviewPageSource
 {
+    public Task<HashSet<Guid>> LoadIssueIdsAsync(Guid sessionId, CancellationToken token) =>
+        query.LoadIssueIdsAsync(sessionId, token);
+
     public async Task<ImportPreviewPage> LoadAsync(
         ImportPreviewPageRequest request,
         CancellationToken cancellationToken)
@@ -125,7 +137,7 @@ public sealed class ImportPreviewPageSource(ImportPageQuery query) : IImportPrev
             request.Disposition,
             request.PrecheckStatus,
             request.PageSize,
-            request.AfterSourceRowNumber), cancellationToken).ConfigureAwait(false);
+            request.AfterSourceRowNumber, request.IssuesOnly, Preview: true), cancellationToken).ConfigureAwait(false);
         return new(
             page.Items.Select(row => new ImportPreviewRow(
                 row.Id,
@@ -136,9 +148,13 @@ public sealed class ImportPreviewPageSource(ImportPageQuery query) : IImportPrev
                 ImportUiText.Disposition(row.Disposition),
                 ImportUiText.Precheck(row.PrecheckStatus),
                 row.Disposition,
-                row.PrecheckStatus)).ToArray(),
+                row.PrecheckStatus)
+                {
+                    IssueReason = page.IssueReasons?.GetValueOrDefault(row.Id),
+                }).ToArray(),
             page.TotalCount,
-            page.NextSourceRowNumber);
+            page.NextSourceRowNumber,
+            page.IssueCount);
     }
 }
 
@@ -436,9 +452,9 @@ internal static class ImportUiText
     {
         "Ready" => "就绪",
         "Invalid" => "格式异常",
-        "Duplicate" => "重复",
+        "Duplicate" => "重复链接",
         "Conflict" => "冲突待处理",
-        "NeedsResolution" => "等待重新解析",
+        "NeedsResolution" => "待重新解析",
         "Excluded" => "已排除",
         _ => "状态未知",
     };

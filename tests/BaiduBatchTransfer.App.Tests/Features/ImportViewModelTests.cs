@@ -455,7 +455,7 @@ public sealed class ImportViewModelTests
         Assert.Equal(1, workflow.ExcelCalls);
         Assert.Equal(selectedPath, workflow.LastExcelFilePath);
         Assert.NotNull(vm.SessionId);
-        Assert.Equal("导入完成，请分页检查异常、重复和账号映射。", vm.StatusMessage);
+        Assert.Equal("导入完成。", vm.StatusMessage);
     }
 
     [Fact]
@@ -479,7 +479,7 @@ public sealed class ImportViewModelTests
         [
             "请选择 Excel 文件",
             "已选择 Excel 文件，正在检查",
-            "导入完成，请分页检查异常、重复和账号映射。",
+            "导入完成。",
         ];
         var workflow = new FakeImportWorkflow();
         var vm = new ImportViewModel(

@@ -36,7 +36,8 @@ public sealed record StagedImportKeysetQuery(
     string? PrecheckStatus,
     int PageSize,
     long AfterSourceRowNumber = 0,
-    bool IncludeTotalCount = true)
+    bool IncludeTotalCount = true,
+    bool IssuesOnly = false)
 {
     public void Validate()
     {

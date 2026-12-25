@@ -20,6 +20,109 @@ public sealed class LocalExcelImportIntegrationTests : IDisposable
         Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task IssueFilterFindsUnsupportedLinksAfterSeveralPagesOfReadyRows()
+    {
+        Directory.CreateDirectory(root);
+        var file = Path.Combine(root, "mixed.xlsx");
+        var rows = Enumerable.Range(1, 357).Select(i => new[] { $"https://pan.baidu.com/s/demo{i}", "a123" })
+            .Concat(Enumerable.Range(1, 73).Select(i => new[] { $"https://pan.quark.cn/s/demo{i}", "" })).ToArray();
+        WriteWorkbook(file, rows);
+        using var host = AppBootstrap.CreateHost(root, services =>
+            services.AddSingleton<IExcelColumnMappingPresenter>(new ConfirmingMappingPresenter()));
+        await host.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync();
+        using var vm = new ImportViewModel(host.Services.GetRequiredService<IImportWorkflow>(),
+            host.Services.GetRequiredService<IImportPreviewPageSource>(), new FakeDialogService(file));
+        await vm.ImportExcelAsync(file);
+        Assert.Equal(430, vm.TotalRows);
+        Assert.Equal("只看问题（73）", vm.IssueFilterText);
+        vm.ShowIssuesOnly = true;
+        await WaitForPageAsync(vm);
+        Assert.Equal(73, vm.Rows.Count);
+        Assert.Equal(Enumerable.Range(359, 73), vm.Rows.Select(r => r.SourceRowNumber));
+        Assert.All(vm.Rows, row => Assert.Equal("不支持夸克网盘", row.DisplayDispositionText));
+        Assert.Equal(430, vm.TotalRows);
+        var restore = vm.Rows[0].RowId;
+        await vm.SelectAllIssuesCommand.ExecuteAsync(null);
+        Assert.Equal(73, vm.SelectedIssueCount);
+        await vm.ExcludeIssuesCommand.ExecuteAsync(null);
+        Assert.False(vm.ShowIssuesOnly);
+        Assert.False(vm.CanFilterIssues);
+        Assert.Equal("只看问题（0）", vm.IssueFilterText);
+        Assert.Equal(430, vm.TotalRows);
+        Assert.Contains("就绪 357", vm.StatisticsText);
+        Assert.Contains("已排除 73", vm.StatisticsText);
+        await vm.SetExcludedAsync(restore, false);
+        Assert.Equal("只看问题（1）", vm.IssueFilterText);
+        vm.ShowIssuesOnly = true;
+        await WaitForPageAsync(vm);
+        Assert.Equal("不支持夸克网盘", Assert.Single(vm.Rows).DisplayDispositionText);
+    }
+
+    [Fact]
+    public async Task MixedIssuesUseIdenticalFilteringForCountPagingAndAtomicExclusion()
+    {
+        using var host = AppBootstrap.CreateHost(root);
+        await host.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync();
+        var factory = host.Services.GetRequiredService<IUnitOfWorkFactory>();
+        var id = Guid.NewGuid();
+        StagedImportRowRecord Row(int n, string state, string? share = null) =>
+            StagedImportRowRecord.Create(Guid.NewGuid(), id, n, $"https://pan.baidu.com/s/{share ?? $"demo{n}"}", state)
+                with { NormalizedShareId = share ?? $"demo{n}" };
+        var primary = Row(1, "Ready", "shared") with { ExtractionCode = "aaaa" };
+        var rows = new List<StagedImportRowRecord>
+        {
+            primary, Row(2, "Duplicate", "shared") with { ExtractionCode = "aaaa", DuplicateOfStagedRowId = primary.Id },
+            Row(3, "Conflict", "shared") with { ExtractionCode = "bbbb" },
+            Row(4, "Conflict", "shared") with { ExtractionCode = "aaaa", RequestedAccountName = "demo" },
+            Row(5, "NeedsResolution") with { NormalizedShareId = null },
+            Row(6, "Ready") with { PrecheckStatus = "Failed" },
+            Row(7, "Ready") with { RequestedAccountName = "other" },
+            Row(8, "Excluded") with { RequestedAccountName = "other", PrecheckStatus = "Failed" },
+        };
+        rows.AddRange(Enumerable.Range(9, 1001).Select(n => Row(n, "Invalid") with { NormalizedShareId = null }));
+        await using (var unit = await factory.BeginAsync())
+        {
+            await unit.Imports.AddSessionAsync(ImportSessionRecord.Create(id, "Text", "demo") with
+            {
+                Status = "Draft", TotalRows = rows.Count, ReadyRows = 3, InvalidRows = 1004,
+                DuplicateRows = 1, ExcludedRows = 1,
+            });
+            await unit.Imports.AddRowsAsync(rows);
+            await unit.CommitAsync();
+        }
+        var source = host.Services.GetRequiredService<IImportPreviewPageSource>();
+        var all = await source.LoadAsync(new(id, 10), default);
+        Assert.Equal(1007, all.IssueCount);
+        var first = await source.LoadAsync(new(id, 6, IssuesOnly: true), default);
+        Assert.Equal(1007, first.TotalCount);
+        Assert.Equal(new[] { "重复链接", "提取码冲突", "指定账号冲突", "待重新解析", "链接预检失败", "账号未匹配" },
+            first.Items.Select(r => r.DisplayDispositionText));
+        var next = await source.LoadAsync(new(id, 5, first.NextSourceRowNumber, IssuesOnly: true), default);
+        Assert.Equal(9, next.Items[0].SourceRowNumber);
+        var ids = await source.LoadIssueIdsAsync(id, default);
+        Assert.Equal(1007, ids.Count);
+        Assert.DoesNotContain(primary.Id, ids);
+        Assert.DoesNotContain(rows[7].Id, ids);
+        var workflow = host.Services.GetRequiredService<IImportWorkflow>();
+        var error = await Assert.ThrowsAsync<DraftWorkflowException>(() =>
+            workflow.ExcludeIssuesAsync(id, [rows[1].Id, primary.Id], default));
+        Assert.Equal("DRAFT_ISSUES_CHANGED", error.Code);
+        Assert.True(ids.SetEquals(await source.LoadIssueIdsAsync(id, default)));
+        var result = await workflow.ExcludeIssuesAsync(id, ids, default);
+        Assert.Equal(1, result.Statistics.Ready);
+        Assert.Equal(1008, result.Statistics.Excluded);
+        Assert.Empty(await source.LoadIssueIdsAsync(id, default));
+        var restored = await workflow.SetExcludedAsync(rows[4].Id, false, default);
+        Assert.Equal(1, restored.Statistics.NeedsResolution);
+    }
+
+    private static async Task WaitForPageAsync(ImportViewModel vm)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!vm.CanEdit) await Task.Delay(10, timeout.Token);
+    }
+
+    [Fact]
     public async Task GeneratedTemplatePreservesOperationalFieldsAndRawCellsThroughConfirmedStaging()
     {
         Directory.CreateDirectory(root);
@@ -292,7 +395,7 @@ public sealed class LocalExcelImportIntegrationTests : IDisposable
         Assert.Contains("已选择 Excel 文件，正在检查", statuses);
         Assert.Contains(statuses, status => status.Contains("正在解析并保存数据", StringComparison.Ordinal));
         Assert.All(statuses, status => Assert.DoesNotContain("草稿", status, StringComparison.Ordinal));
-        Assert.Contains("导入完成，请分页检查异常、重复和账号映射。", statuses);
+        Assert.Contains("导入完成。", statuses);
         Assert.All(statuses, status => Assert.DoesNotContain(workbookPath, status, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(1, presenter.ConfirmationCount);
     }

@@ -187,7 +187,13 @@ public sealed class SqliteImportRepository : SqliteRepositoryBase, IImportReposi
             "Pending" => " AND PrecheckStatus IS NULL",
             _ => " AND PrecheckStatus=$precheck",
         };
-        var filter = dispositionFilter + precheckFilter;
+        // 预览、跨页选择和写入前复核都走同一条件，一行即使有多种问题也只计一次。
+        var issueFilter = query.IssuesOnly ? """
+             AND (Disposition IN ('Invalid','Duplicate','Conflict','NeedsResolution')
+               OR (Disposition='Ready' AND (PrecheckStatus='Failed'
+                 OR (RequestedAccountName IS NOT NULL AND MappedAccountId IS NULL))))
+            """ : string.Empty;
+        var filter = dispositionFilter + precheckFilter + issueFilter;
         long? total = null;
         if (query.IncludeTotalCount)
         {

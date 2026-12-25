@@ -84,7 +84,7 @@ public sealed class TransferPendingSelectionTests
         Assert.All(buttons, button => Assert.True(
             button.TranslatePoint(new Point(button.ActualWidth, 0), view).X <= 714.5, $"{button.Content} 超出可见宽度"));
         Assert.True(Descendants(view).OfType<TextBox>().First().ActualWidth >= 300, "链接输入框过窄");
-        var filter = Assert.Single(Descendants(view).OfType<CheckBox>(), box => Equals(box.Content, "只看冲突"));
+        var filter = Assert.Single(Descendants(view).OfType<CheckBox>(), box => Equals(box.Content, "只看问题"));
         Assert.True(filter.IsEnabled);
         Assert.False(filter.IsChecked);
         Assert.True(filter.TranslatePoint(new Point(0, 0), view).Y > previous.TranslatePoint(new Point(0, 0), view).Y - 20, "筛选与翻页应在同一行");

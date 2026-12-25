@@ -73,6 +73,8 @@ public interface IImportWorkflow
     void DiscardReplaySource(Guid sessionId) { }
     Task<ImportWorkflowResult> UpdateLinkAsync(Guid rowId, string shareUrl, string? extractionCode, CancellationToken cancellationToken);
     Task<ImportWorkflowResult> SetExcludedAsync(Guid rowId, bool excluded, CancellationToken cancellationToken);
+    Task<ImportWorkflowResult> ExcludeIssuesAsync(Guid sessionId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+        Task.FromException<ImportWorkflowResult>(new ImportWorkflowException(ImportUiError.AdapterUnavailable));
     /// <summary>把一行从待处理列表里彻底删除；与排除不同，删除后不能恢复。</summary>
     Task<ImportWorkflowResult> DeleteRowAsync(Guid rowId, CancellationToken cancellationToken) =>
         Task.FromException<ImportWorkflowResult>(new ImportWorkflowException(ImportUiError.AdapterUnavailable));
@@ -117,11 +119,15 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
     // 当前页是从哪个游标读出来的；翻过的页按顺序记下，才能往回翻。
     private long? currentCursor;
     private readonly Stack<(long? Cursor, long OrdinalOffset)> previousPages = new();
-    private bool showConflictsOnly;
+    private bool showIssuesOnly;
+    private long? issueCount;
+    private readonly HashSet<Guid> selectedIssues = [];
+    private bool restoringSelection;
+    private bool pageIsFiltered;
     // 当前列表（可能经过筛选）的总条数，只用来算页码；TotalRows 始终是整批导入的条数。
     private long listedRows;
     private ImportPreviewRow? selectedRow;
-    // 表格里同时选中的行（按住 Ctrl/Shift 或 Ctrl+A）。只用于批量删除；编辑仍针对单独一行。
+    // 表格只报告当前页的选中项。跨页问题选择由 selectedIssues 单独保留。
     private IReadOnlyList<ImportPreviewRow> selectedRows = [];
     private string selectedShareUrl = string.Empty;
     private string selectedExtractionCode = string.Empty;
@@ -152,8 +158,12 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         LoadNextPageCommand = new AsyncRelayCommand(LoadNextPageAsync, () => CanEdit && nextCursor is not null);
         LoadPreviousPageCommand = new AsyncRelayCommand(
             LoadPreviousPageAsync, () => CanEdit && sessionId is not null && previousPages.Count > 0);
+        SelectAllIssuesCommand = new AsyncRelayCommand(SelectAllIssuesAsync,
+            () => CanActOnIssues && issueCount > 0);
+        ExcludeIssuesCommand = new AsyncRelayCommand(ExcludeIssuesAsync,
+            () => CanActOnIssues && selectedIssues.Count > 0);
         DeleteSelectedRowCommand = new AsyncRelayCommand(
-            DeleteSelectedRowAsync, () => CanEdit && RowsToDelete().Count > 0 && !CanResumeImport);
+            DeleteSelectedRowAsync, () => CanEdit && !HasOffPageSelection && RowsToDelete().Count > 0 && !CanResumeImport);
         SaveSelectedRowCommand = new AsyncRelayCommand(
             SaveSelectedRowAsync, () => CanEdit && SelectedRow is not null && !HasMultipleSelection);
         ToggleSelectedExclusionCommand = new AsyncRelayCommand(
@@ -169,6 +179,8 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand LoadFirstPageCommand { get; }
     public IAsyncRelayCommand LoadNextPageCommand { get; }
     public IAsyncRelayCommand LoadPreviousPageCommand { get; }
+    public IAsyncRelayCommand SelectAllIssuesCommand { get; }
+    public IAsyncRelayCommand ExcludeIssuesCommand { get; }
     public IAsyncRelayCommand DeleteSelectedRowCommand { get; }
     public IAsyncRelayCommand SaveSelectedRowCommand { get; }
     public IAsyncRelayCommand ToggleSelectedExclusionCommand { get; }
@@ -202,28 +214,42 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// 只列出「冲突待处理」的记录，方便在很长的表里把它们找出来处理。
-    /// 筛选时序号是在冲突记录里的顺序，原表行号仍可在序号的提示里看到。
-    /// </summary>
-    public bool ShowConflictsOnly
+    public string IssueFilterText => issueCount is { } count ? $"只看问题（{count:N0}）" : "只看问题";
+    public string SelectIssuesText => selectedIssues.Count > 0 && selectedIssues.Count == issueCount ? "取消全选" : "全选问题记录";
+    public string ExcludeIssuesText => selectedIssues.Count == 0 ? "一键排除" : $"一键排除（{selectedIssues.Count:N0}）";
+    public int SelectedIssueCount => selectedIssues.Count;
+    private bool HasOffPageSelection => selectedIssues.Count > selectedRows.Count;
+    private bool CanActOnIssues => CanEdit && !CanResumeImport && sessionId.HasValue && showIssuesOnly && pageIsFiltered;
+    internal event Action? RestoreIssueSelection;
+    internal bool IsIssueSelected(Guid id) => selectedIssues.Contains(id);
+
+    private void SetIssueCount(long? count)
     {
-        get => showConflictsOnly;
+        issueCount = count;
+        OnPropertyChanged(nameof(IssueFilterText));
+        OnPropertyChanged(nameof(CanFilterIssues));
+        OnPropertyChanged(nameof(SelectIssuesText));
+    }
+
+    public bool ShowIssuesOnly
+    {
+        get => showIssuesOnly;
         set
         {
-            if (showConflictsOnly == value) return;
-            if (!CanEdit || sessionId is null)
+            if (showIssuesOnly == value) return;
+            if (!CanFilterIssues)
             {
                 // 正忙或还没有导入时不切换；通知一次让勾选框回到原状。
                 OnPropertyChanged();
                 return;
             }
-            showConflictsOnly = value;
+            ClearIssueSelection();
+            showIssuesOnly = value;
             OnPropertyChanged();
             _ = LoadFirstPageAsync();
         }
     }
-    public bool CanFilterConflicts => CanEdit && sessionId is not null;
+    public bool CanFilterIssues => CanEdit && sessionId is not null && (showIssuesOnly || issueCount != 0);
     public bool IsClosed => isClosed;
     public Guid? SessionId => sessionId;
     public ImportPreviewRow? SelectedRow
@@ -245,10 +271,10 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
     public string SelectedExtractionCode { get => selectedExtractionCode; set => SetProperty(ref selectedExtractionCode, value ?? string.Empty); }
     public string SelectedExclusionActionText => selectedRowIsExcluded ? "恢复所选记录" : "排除所选记录";
     public IReadOnlyList<ImportPreviewRow> SelectedRows => selectedRows;
-    public bool HasMultipleSelection => selectedRows.Count > 1;
+    public bool HasMultipleSelection => selectedRows.Count > 1 || selectedIssues.Count > 1 || HasOffPageSelection;
     /// <summary>选中多行时，下面的链接/提取码编辑框不知道该改哪一行，所以只在选中一行时可用。</summary>
     public bool CanEditSelectedRow => !HasMultipleSelection;
-    public string DeleteMenuText => HasMultipleSelection ? $"删除所选 {selectedRows.Count} 条记录" : "删除这条记录";
+    public string DeleteMenuText => HasOffPageSelection ? "跨页选择请用一键排除" : HasMultipleSelection ? $"删除所选 {selectedRows.Count} 条记录" : "删除这条记录";
 
     /// <summary>由表格在选中项变化时调用。只认当前这一页里的行。</summary>
     public void SetSelectedRows(IEnumerable<ImportPreviewRow> rows)
@@ -256,18 +282,108 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         ArgumentNullException.ThrowIfNull(rows);
         var onPage = rows.Where(row => Rows.Contains(row)).Distinct().ToArray();
         if (onPage.SequenceEqual(selectedRows)) return;
-        var wasMultiple = HasMultipleSelection;
         selectedRows = onPage;
+        if (!restoringSelection && CanActOnIssues)
+        {
+            // 表格只了解当前页，翻页时的清空事件不能取消其他页面的选择。
+            foreach (var row in Rows) selectedIssues.Remove(row.RowId);
+            foreach (var row in onPage) selectedIssues.Add(row.RowId);
+        }
+        NotifySelection();
+    }
+
+    private void NotifySelection()
+    {
+        OnPropertyChanged(nameof(SelectedIssueCount));
+        OnPropertyChanged(nameof(SelectIssuesText));
+        OnPropertyChanged(nameof(ExcludeIssuesText));
+        SelectAllIssuesCommand.NotifyCanExecuteChanged();
+        ExcludeIssuesCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(SelectedRows));
         OnPropertyChanged(nameof(DeleteMenuText));
-        if (wasMultiple != HasMultipleSelection)
-        {
-            OnPropertyChanged(nameof(HasMultipleSelection));
-            OnPropertyChanged(nameof(CanEditSelectedRow));
-        }
+        OnPropertyChanged(nameof(HasMultipleSelection));
+        OnPropertyChanged(nameof(CanEditSelectedRow));
         DeleteSelectedRowCommand.NotifyCanExecuteChanged();
         SaveSelectedRowCommand.NotifyCanExecuteChanged();
         ToggleSelectedExclusionCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ClearIssueSelection()
+    {
+        if (selectedIssues.Count == 0) return;
+        selectedIssues.Clear();
+        NotifySelection();
+    }
+
+    private void SyncIssueSelection()
+    {
+        restoringSelection = true;
+        try
+        {
+            var active = Rows.Where(row => selectedIssues.Contains(row.RowId)).ToArray();
+            SelectedRow = active.FirstOrDefault();
+            SetSelectedRows(active);
+            RestoreIssueSelection?.Invoke();
+            NotifySelection();
+        }
+        finally { restoringSelection = false; }
+    }
+
+    private async Task SelectAllIssuesAsync(CancellationToken cancellationToken)
+    {
+        if (!CanActOnIssues || sessionId is not { } session) return;
+        if (selectedIssues.Count > 0 && selectedIssues.Count == issueCount)
+        {
+            ClearIssueSelection();
+            SyncIssueSelection();
+            return;
+        }
+        using var activity = activityGate.TryEnterActivity();
+        if (activity is null) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        var generation = pageGeneration;
+        BeginPageRequest();
+        try
+        {
+            var ids = await pageSource.LoadIssueIdsAsync(session, linked.Token);
+            if (isClosed || sessionId != session || pageGeneration != generation || !showIssuesOnly) return;
+            if (ids.Count != issueCount || Rows.Any(row => !ids.Contains(row.RowId)))
+            {
+                StatusMessage = "问题记录已变化，请刷新后重新全选。";
+                ClearIssueSelection();
+            }
+            else
+            {
+                selectedIssues.Clear();
+                selectedIssues.UnionWith(ids);
+            }
+            SyncIssueSelection();
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (Exception) { if (!isClosed) StatusMessage = "无法全选问题记录，请刷新后重试。"; }
+        finally { EndPageRequest(); }
+    }
+
+    private async Task ExcludeIssuesAsync(CancellationToken cancellationToken)
+    {
+        if (!CanActOnIssues || sessionId is not { } session || selectedIssues.Count == 0) return;
+        var ids = selectedIssues.ToArray();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        bool confirmed;
+        try
+        {
+            confirmed = await dialogService.ConfirmAsync("排除问题记录",
+                $"确定排除选中的 {ids.Length:N0} 条问题记录吗？" +
+                (HasOffPageSelection ? "其中包含其他页的记录。" : string.Empty) +
+                "\n\n这些记录会保留在列表中，不参与本次转存。需要时可在全部记录中恢复。", linked.Token);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested) { return; }
+        if (!confirmed || !CanActOnIssues || sessionId != session || !selectedIssues.SetEquals(ids)) return;
+        await RunMutationAsync(token => workflow.ExcludeIssuesAsync(session, ids, token),
+            $"已排除 {ids.Length:N0} 条问题记录。", "无法排除问题记录，请刷新后重试。", linked.Token,
+            describeFailure: error => error is DraftWorkflowException { Code: "DRAFT_ISSUES_CHANGED" }
+                ? "问题记录已变化，未执行排除，请刷新后重新选择。"
+                : "无法排除问题记录，请刷新后重试。");
     }
 
     private IReadOnlyList<ImportPreviewRow> RowsToDelete() =>
@@ -277,7 +393,12 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
     {
         if (value == Guid.Empty) throw new ArgumentException("导入会话不能为空。", nameof(value));
         durableSessionObserved = true;
-        if (sessionId != value) ClearConflictFilter();
+        if (sessionId != value)
+        {
+            ClearIssueFilter();
+            SetIssueCount(null);
+            pageIsFiltered = false;
+        }
         sessionId = value;
         pageGeneration++;
         OnPropertyChanged(nameof(SessionId));
@@ -315,7 +436,9 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         currentCursor = null;
         previousPages.Clear();
         listedRows = 0;
-        ClearConflictFilter();
+        ClearIssueFilter();
+        SetIssueCount(null);
+        pageIsFiltered = false;
         TotalRows = 0;
         StatisticsText = "尚未导入数据";
         CanResumeImport = false;
@@ -331,6 +454,7 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
 
     public void ApplyStatistics(ImportDraftStatistics statistics)
     {
+        SetIssueCount((long)statistics.Invalid + statistics.Conflict + statistics.Duplicate + statistics.NeedsResolution);
         StatisticsText = $"总计 {statistics.Total:N0} · 就绪 {statistics.Ready:N0} · 重复 {statistics.Duplicate:N0} · 异常 {statistics.Invalid:N0} · 已排除 {statistics.Excluded:N0} · 冲突 {statistics.Conflict:N0} · 待解析 {statistics.NeedsResolution:N0}";
     }
 
@@ -431,7 +555,6 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         if (isClosed || externalCleanupBusy) return;
         using var activity = activityGate.TryEnterActivity();
         if (activity is null) return;
-        nextCursor = null;
         await LoadPageAsync(PageMove.First, cancellationToken);
     }
 
@@ -458,7 +581,7 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
     public async Task DeleteSelectedRowAsync(CancellationToken cancellationToken = default)
     {
         var targets = RowsToDelete();
-        if (!CanEdit || CanResumeImport || targets.Count == 0) return;
+        if (!CanEdit || CanResumeImport || HasOffPageSelection || targets.Count == 0) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
         var single = targets.Count == 1;
         bool confirmed;
@@ -474,7 +597,7 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested) { return; }
         // 确认框开着的时候选中项变了，就不按旧的选择删。
-        if (!confirmed || isClosed || !CanEdit || !RowsToDelete().SequenceEqual(targets)) return;
+        if (!confirmed || isClosed || !CanEdit || HasOffPageSelection || !RowsToDelete().SequenceEqual(targets)) return;
         var rowIds = targets.Select(row => row.RowId).ToArray();
         _ = await RunMutationAsync(
             token => single ? workflow.DeleteRowAsync(rowIds[0], token) : workflow.DeleteRowsAsync(rowIds, token),
@@ -619,9 +742,10 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
         if (sessionId != result.SessionId)
             throw new InvalidOperationException("The import mutation returned a different session.");
         if (generation != Volatile.Read(ref mutationGeneration)) return;
+        ClearIssueSelection();
         ApplyStatistics(result.Statistics);
         // 筛选时分页查询给出的是筛选后的条数，整批的总数以这次修改的统计为准。
-        if (showConflictsOnly) TotalRows = result.Statistics.Total;
+        if (showIssuesOnly) TotalRows = result.Statistics.Total;
         DraftReady?.Invoke(this, new(result.SessionId, result.Statistics));
         if (stayOnPage)
         {
@@ -652,7 +776,9 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
             AttachSession(result.SessionId);
             ApplyStatistics(result.Statistics);
             CanResumeImport = false;
-            StatusMessage = "导入完成，请分页检查异常、重复和账号映射。";
+            StatusMessage = issueCount > 0 || result.Statistics.UnresolvedAccountMappings > 0
+                ? "导入完成，点击「只看问题」可集中检查需要处理的记录。"
+                : "导入完成。";
             DraftReady?.Invoke(this, new(result.SessionId, result.Statistics));
             await LoadFirstPageAsync(operationCancellation.Token);
         }
@@ -711,18 +837,22 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
             _ => ((long?)null, 0L),
         };
         var emptiedPage = false;
-        var conflictsOnly = showConflictsOnly;
-        var conflictsGone = false;
+        var issuesOnly = showIssuesOnly;
+        var issuesGone = false;
         try
         {
             var page = await pageSource.LoadAsync(
-                new(expectedSession, PageSize, cursor, conflictsOnly ? "Conflict" : null), linked.Token);
-            if (conflictsOnly != showConflictsOnly) return;
+                new(expectedSession, PageSize, cursor, IssuesOnly: issuesOnly), linked.Token);
+            if (issuesOnly != showIssuesOnly) return;
             if (isClosed || linked.IsCancellationRequested || sessionId != expectedSession || generation != pageGeneration ||
                 expectedMutationGeneration is { } mutation && mutation != Volatile.Read(ref mutationGeneration)) return;
-            var selectedRowId = SelectedRow?.RowId;
+            var selectedRowId = pageIsFiltered == issuesOnly ? SelectedRow?.RowId : null;
             void Apply()
             {
+                if (move == PageMove.First) ClearIssueSelection();
+                pageIsFiltered = issuesOnly;
+                if (issuesOnly) SetIssueCount(page.TotalCount);
+                else if (page.IssueCount.HasValue) SetIssueCount(page.IssueCount);
                 Rows.Clear();
                 var ordinal = requestedOrdinalOffset;
                 foreach (var item in page.Items)
@@ -753,9 +883,10 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
                     SelectedRow = Rows[0];
                     SelectedRow = null;
                 }
+                if (issuesOnly) SyncIssueSelection();
                 listedRows = page.TotalCount;
-                if (!conflictsOnly) TotalRows = page.TotalCount;
-                conflictsGone = conflictsOnly && page.TotalCount == 0;
+                if (!issuesOnly) TotalRows = page.TotalCount;
+                issuesGone = issuesOnly && page.TotalCount == 0;
                 nextCursor = page.NextSourceRowNumber;
                 NotifyPagePosition();
                 LoadNextPageCommand.NotifyCanExecuteChanged();
@@ -765,25 +896,34 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
             if (dispatcher is null || dispatcher.CheckAccess()) Apply();
             else await dispatcher.InvokeAsync(Apply);
             // 删掉的是最后一页的最后一行：这一页空了，退回上一页，不让用户对着空表。
-            if (emptiedPage) await LoadPageAsync(PageMove.Previous, cancellationToken, expectedMutationGeneration);
-            if (conflictsGone)
+            if (emptiedPage && !issuesGone) await LoadPageAsync(PageMove.Previous, cancellationToken, expectedMutationGeneration);
+            if (issuesGone)
             {
-                // 冲突都处理完了（或本来就没有）：不让用户对着空表，回到全部记录。
-                ClearConflictFilter();
-                StatusMessage = "没有冲突记录了，已显示全部记录。";
+                // 最后一条问题处理完后直接回到全部记录。
+                ClearIssueFilter();
+                StatusMessage = "问题已处理完，已显示全部记录。";
                 await LoadPageAsync(PageMove.First, cancellationToken, expectedMutationGeneration);
             }
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
         catch (Exception) { if (!isClosed) StatusMessage = "无法加载导入记录，请稍后重试。"; }
-        finally { EndPageRequest(); }
+        finally
+        {
+            if (sessionId == expectedSession && pageGeneration == generation && showIssuesOnly != pageIsFiltered)
+            {
+                showIssuesOnly = pageIsFiltered;
+                OnPropertyChanged(nameof(ShowIssuesOnly));
+            }
+            EndPageRequest();
+        }
     }
 
-    private void ClearConflictFilter()
+    private void ClearIssueFilter()
     {
-        if (!showConflictsOnly) return;
-        showConflictsOnly = false;
-        OnPropertyChanged(nameof(ShowConflictsOnly));
+        ClearIssueSelection();
+        if (!showIssuesOnly) return;
+        showIssuesOnly = false;
+        OnPropertyChanged(nameof(ShowIssuesOnly));
     }
 
     private void NotifyPagePosition()
@@ -867,7 +1007,9 @@ public sealed class ImportViewModel : ObservableObject, IDisposable
 
     private void RaiseCommands()
     {
-        OnPropertyChanged(nameof(CanFilterConflicts));
+        OnPropertyChanged(nameof(CanFilterIssues));
+        SelectAllIssuesCommand.NotifyCanExecuteChanged();
+        ExcludeIssuesCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanImport));
         OnPropertyChanged(nameof(CanImportText));
         ImportTextCommand.NotifyCanExecuteChanged();

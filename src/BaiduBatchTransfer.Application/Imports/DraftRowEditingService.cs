@@ -165,16 +165,49 @@ public sealed class DraftRowEditingService(IUnitOfWorkFactory unitOfWorkFactory)
         Guid rowId,
         TransferMode transferMode,
         CancellationToken cancellationToken = default) =>
-        MutateRowAsync(sessionId, rowId, transferMode, row => row with
+        MutateRowAsync(sessionId, rowId, transferMode, Excluded, cancellationToken);
+
+    private static StagedImportRowRecord Excluded(StagedImportRowRecord row) => row with
         {
             Disposition = "Excluded",
             DuplicateOfStagedRowId = null,
-            ValidationMessage = "DRAFT_USER_EXCLUDED",
+            ValidationMessage = row.Disposition switch
+            {
+                "NeedsResolution" => "DRAFT_EXCLUDED_PENDING",
+                "Invalid" => row.ValidationMessage,
+                _ => "DRAFT_USER_EXCLUDED",
+            },
             PrecheckStatus = null,
             PrecheckErrorCode = null,
             PrecheckedAt = null,
             UpdatedAt = DateTimeOffset.UtcNow,
+        };
+
+    public Task<DraftMutationResult> ExcludeIssuesAsync(
+        Guid sessionId, IReadOnlyCollection<Guid> ids, TransferMode transferMode, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        if (ids.Count == 0) throw new ArgumentException("请先选择问题记录。", nameof(ids));
+        var remaining = ids.ToHashSet();
+        return MutateAsync(sessionId, transferMode, async (unit, _) =>
+        {
+            // 事务内重新匹配同一批、仍有问题的行。已修正或跨批的选择使整个操作回滚。
+            long cursor = 0;
+            while (remaining.Count > 0)
+            {
+                var page = await unit.Imports.GetRowsKeysetPageAsync(
+                    new(sessionId, null, null, PageSize, cursor, IncludeTotalCount: false, IssuesOnly: true),
+                    cancellationToken).ConfigureAwait(false);
+                var updates = page.Items.Where(row => remaining.Remove(row.Id)).Select(Excluded).ToArray();
+                if (updates.Length > 0)
+                    await unit.Imports.UpdateRowsAsync(updates, cancellationToken).ConfigureAwait(false);
+                if (page.NextCursor is not { } next) break;
+                cursor = next;
+            }
+            if (remaining.Count != 0)
+                throw new DraftWorkflowException("DRAFT_ISSUES_CHANGED", "问题记录已变化，请刷新后重新选择。");
         }, cancellationToken);
+    }
 
     /// <summary>
     /// 把一行从草稿里彻底删掉（排除只是留着不转存）。只对尚未生成任务的草稿有效；
@@ -232,8 +265,10 @@ public sealed class DraftRowEditingService(IUnitOfWorkFactory unitOfWorkFactory)
                 throw new DraftWorkflowException("DRAFT_ROW_NOT_EXCLUDED", "该草稿记录未被排除。");
             return row with
             {
-                Disposition = row.NormalizedShareId is null ? "Invalid" : "Ready",
-                ValidationMessage = row.NormalizedShareId is null ? "DRAFT_INVALID_LINK" : null,
+                Disposition = row.ValidationMessage == "DRAFT_EXCLUDED_PENDING" ? "NeedsResolution"
+                    : row.NormalizedShareId is null ? "Invalid" : "Ready",
+                ValidationMessage = row.NormalizedShareId is null && row.ValidationMessage is not ("DRAFT_USER_EXCLUDED" or "DRAFT_EXCLUDED_PENDING")
+                    ? row.ValidationMessage : null,
                 PrecheckStatus = null,
                 PrecheckErrorCode = null,
                 PrecheckedAt = null,
