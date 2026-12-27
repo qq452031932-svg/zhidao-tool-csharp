@@ -91,6 +91,9 @@ public interface IShareReconciliationStore
         Guid operationId, int generation, long leaseGeneration, ShareReconciliationWriteSnapshot expected,
         ShareReconciliationIssue issue, DateTimeOffset? observedSessionCapturedAtUtc,
         DateTimeOffset nextReconcileAt, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
+    Task<bool> TryFinishUnconfirmedAsync(
+        Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected,
+        DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
     Task<bool> TryFailDefinitelyNotAcceptedAsync(
         Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected,
         DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
@@ -193,6 +196,19 @@ public sealed class ShareOperationReconciliationService : IShareResultReconciler
                     cancellationToken).ConfigureAwait(false);
             return await ReconcileExecutionBoundAsync(
                 context, resolution.Context!, boundAdapter, cancellationToken).ConfigureAwait(false);
+        }
+
+        // A direct submission may already have succeeded. Never poll its empty discovery
+        // snapshot, mark it retryable, or block later work on this account.
+        if (!context.AcceptanceOnly && adapter is { SupportsShareResultLookup: false })
+        {
+            var operation = context.Operation;
+            var closed = await store.TryFinishUnconfirmedAsync(
+                operation.Id, operation.Generation, operation.LeaseGeneration, FailureSnapshot(operation),
+                timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            return closed
+                ? new(ShareReconciliationDisposition.Ambiguous, "分享结果未确认，请到网盘「我的分享」核对。")
+                : new(ShareReconciliationDisposition.Stale, "任务状态已变化");
         }
 
         var session = await sessionStore!.LoadAsync(
@@ -475,15 +491,17 @@ public sealed class ShareOperationReconciliationService : IShareResultReconciler
         var operation = context.Operation;
         var now = timeProvider.GetUtcNow();
         var changed = await store.TryFailDefinitelyNotAcceptedAsync(
-            operation.Id, operation.Generation, operation.LeaseGeneration,
-            new(operation.BatchJobId, operation.ResourceItemId, operation.AccountId, operation.OutputOrdinal,
-                operation.ExactItemSetFingerprint, operation.SettingsFingerprint, operation.AttemptCount,
-                operation.UpdatedAt, operation.NextReconcileAt),
+            operation.Id, operation.Generation, operation.LeaseGeneration, FailureSnapshot(operation),
             now, cancellationToken).ConfigureAwait(false);
         return changed
             ? new(ShareReconciliationDisposition.DefinitelyNotAccepted, "分享未被接受，可安全重试")
             : new(ShareReconciliationDisposition.Stale, "任务状态已变化");
     }
+
+    private static ShareReconciliationFailureSnapshot FailureSnapshot(ShareOperationRecord operation) =>
+        new(operation.BatchJobId, operation.ResourceItemId, operation.AccountId, operation.OutputOrdinal,
+            operation.ExactItemSetFingerprint, operation.SettingsFingerprint, operation.AttemptCount,
+            operation.UpdatedAt, operation.NextReconcileAt);
 
     private static ShareReconciliationWriteSnapshot Snapshot(ShareOperationRecord operation) =>
         new(operation.UpdatedAt, operation.NextReconcileAt);

@@ -265,6 +265,7 @@ public sealed partial class BaiduWebApiClient
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(request);
+        var submissionStarted = false;
         try
         {
             var token = await GetTokenAsync(session, cancellationToken).ConfigureAwait(false);
@@ -277,6 +278,7 @@ public sealed partial class BaiduWebApiClient
                 ["app_id"] = "250528",
                 ["web"] = "1",
             });
+            submissionStarted = true;
             using var document = await PostFormJsonAsync(session, uri, new()
             {
                 ["period"] = "0",
@@ -286,7 +288,12 @@ public sealed partial class BaiduWebApiClient
                 ["schannel"] = "4",
                 ["fid_list"] = JsonSerializer.Serialize(request.RemoteItems.Items.Select(item => ParseJsonId(item.ExactId)).ToArray()),
             }, cancellationToken).ConfigureAwait(false);
-            EnsureSuccess(document.RootElement, SubmissionAcceptance.Unknown);
+            // A transport failure or malformed receipt after POST cannot rule out a completed write.
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !long.TryParse(ReadString(document.RootElement, "errno", "error_code"),
+                    NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                throw new BaiduWebApiException(BaiduErrorKind.UnknownResponse, SubmissionAcceptance.Unknown);
+            EnsureSuccess(document.RootElement, SubmissionAcceptance.DefinitelyNotAccepted);
             var shareUrl = ReadString(document.RootElement, "link", "shorturl")
                 ?? throw new BaiduWebApiException(BaiduErrorKind.UnknownResponse, SubmissionAcceptance.Unknown);
             var shareId = ReadString(document.RootElement, "shareid", "share_id") ?? ShareIdFromUrl(shareUrl);
@@ -302,11 +309,10 @@ public sealed partial class BaiduWebApiClient
         }
         catch (BaiduWebApiException exception)
         {
-            return exception.ErrorKind is BaiduErrorKind.TransientService or BaiduErrorKind.UnknownResponse
-                ? BaiduAdapterResult<ShareCreationReceipt>.Failure(
-                    exception.ErrorKind, null,
-                    submissionAcceptance: SubmissionAcceptance.DefinitelyNotAccepted)
-                : Failure<ShareCreationReceipt>(exception);
+            return BaiduAdapterResult<ShareCreationReceipt>.Failure(
+                exception.ErrorKind, null, submissionAcceptance: submissionStarted
+                    ? exception.SubmissionAcceptance
+                    : SubmissionAcceptance.DefinitelyNotAccepted);
         }
         catch (ArgumentException)
         {
@@ -364,8 +370,7 @@ public sealed partial class BaiduWebApiClient
         ArgumentNullException.ThrowIfNull(session);
         cancellationToken.ThrowIfCancellationRequested();
         _ = cursor;
-        // Direct batches always regenerate a share. Returning an empty discovery snapshot keeps
-        // the existing durable share pipeline while avoiding a second, unrelated listing protocol.
+        // Pre-submit discovery only. LiveBaiduShareAdapter explicitly disables post-submit lookup.
         return Task.FromResult(BaiduAdapterResult<BaiduSharePage>.Success(new([], null)));
     }
 

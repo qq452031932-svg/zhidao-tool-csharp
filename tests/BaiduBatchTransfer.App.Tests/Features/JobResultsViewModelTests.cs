@@ -1089,6 +1089,21 @@ public sealed class JobResultsViewModelTests
         new(workflow, saveDialog ?? new FakeSaveDialog(null), capabilities ?? new FakeCapabilities { Share = true, Transfer = true },
             existingShareInteraction, clipboard, licenseGate);
 
+    [Fact]
+    public void UnconfirmedShareLogDistinguishesMissingEvidenceFromRejection()
+    {
+        var message = JobResultsViewModel.DescribeFailure(Row(7) with
+        {
+            TransferStatus = "Succeeded",
+            ShareErrorCode = "ResultUnconfirmed",
+            ShareDetailMessage = "未收到有效的分享回执，请到网盘核对，勿重复提交。"
+        });
+        Assert.Contains("分享结果未确认", message);
+        Assert.Contains("勿重复提交", message);
+        Assert.DoesNotContain("分享失败", message);
+        Assert.DoesNotContain("可安全重试", message);
+    }
+
     private static JobResultRow Row(long sequence, string transferText = "转存成功", string shareText = "分享失败") =>
         new(Guid.NewGuid(), Guid.NewGuid(), sequence, "账号", "标题", transferText, shareText,
             null, "ShareFailed", DateTimeOffset.Parse("2026-08-20T00:00:00Z"), 1,

@@ -7,6 +7,9 @@ public sealed class LiveBaiduShareAdapter(BaiduWebApiClient? webApiClient = null
 {
     private readonly BaiduWebApiClient? webApiClient = webApiClient;
 
+    // Direct shares are regenerated. The discovery placeholder cannot verify an earlier submission.
+    public bool SupportsShareResultLookup => false;
+
     public Task<BaiduAdapterResult<ShareCreationReceipt>> CreatePermanentShareAsync(
         AccountSession session,
         PermanentShareRequest request,

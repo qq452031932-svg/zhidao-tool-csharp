@@ -210,6 +210,38 @@ public sealed class ReplacementWorkbookExportTests
     }
 
     [Fact]
+    public async Task UnconfirmedShareIsLabelledWithoutInventingAShareLinkInEveryExport()
+    {
+        var account = Guid.NewGuid();
+        var resource = Guid.NewGuid();
+        var definition = OriginalDefinition(accountId: account, shareEnabled: true);
+        var row = OriginalResource(resource);
+        BatchResultAccountProjection outcome = new(resource, account, 1, "Succeeded",
+            ShareOperationStatus.Failed, null, null, "ResultUnconfirmed");
+        var combined = await ExportSingleRowAsync(definition, row, [outcome]);
+        var cells = Assert.Single(combined.Rows).TextCells;
+        Assert.Equal("转存成功", cells[5]);
+        Assert.Empty(cells[6]);
+        Assert.Empty(cells[7]);
+        Assert.Equal("分享结果未确认", cells[8]);
+
+        var publisher = new SplitCapturingPublisher();
+        var service = new ReplacementWorkbookExportService(
+            new StubProjectionRepository(definition, new([row], [outcome], null)),
+            new ReplacementWorkbookFileNameBuilder(), new FixedTimeProvider(Now));
+        await service.ExportPerAccountToDirectoryAsync(new(Guid.NewGuid()), "out", publisher);
+        var accountCells = Assert.Single(Assert.Single(publisher.Files).Rows).TextCells;
+        Assert.Equal("分享结果未确认", accountCells[4]);
+        Assert.Empty(accountCells[1]);
+        Assert.Empty(accountCells[2]);
+        var split = new SplitCapturingPublisher();
+        await service.ExportSplitToDirectoryAsync(new(Guid.NewGuid()), "out", split);
+        var splitCells = Assert.Single(Assert.Single(split.Files).Rows).TextCells;
+        Assert.Contains("分享结果未确认", splitCells);
+        Assert.Contains("勿重复提交", splitCells[^1]);
+    }
+
+    [Fact]
     public void ResultLayoutUsesFiveColumnsPerParticipatingAccount()
     {
         var accounts = new[]

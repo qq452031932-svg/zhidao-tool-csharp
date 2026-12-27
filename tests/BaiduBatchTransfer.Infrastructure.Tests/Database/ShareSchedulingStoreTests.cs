@@ -1181,6 +1181,61 @@ public sealed class ShareSchedulingStoreTests : IDisposable
         Assert.Equal(graph.SecondAccountId, work.AccountId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectShareWithoutLookupReleasesSameAccountWithoutResubmitting(bool restart)
+    {
+        var graph = await CreateGraphAsync(includeShareSettings: true);
+        var store = new SqliteShareSchedulingStore(graph.Factory);
+        var adapter = new RestartReconciliationAdapter([]) { SupportsShareResultLookup = false };
+        var sessions = new RestartReconciliationSessionStore(graph.AccountId, graph.Now);
+        var clock = new FixedTimeProvider(graph.Now);
+        var executor = new ShareOperationExecutor(adapter, sessions, store, RetryPolicy.Default, new NoDelay(), clock);
+        if (restart)
+            await PrepareResultPendingAsync(store, graph);
+        else
+        {
+            var lease = Assert.IsType<ShareOperationRecord>(
+                await store.TryReserveNextAsync(graph.Now, TimeSpan.FromMinutes(2)));
+            await executor.ExecuteAsync(new(lease.Id, lease.Generation, lease.LeaseGeneration));
+        }
+        var second = new TransferOperationRecord(Guid.NewGuid(), graph.ResourceId, graph.BatchId, 2, 2,
+            "/two", "/two", "", graph.AccountId, "Rule", "Succeeded", "NewTransfer", 1, "second",
+            "{}", "request-2", "[\"remote-c\"]", "ResultReceived", "Fulfilled", graph.Now, graph.Now,
+            graph.Now, null, null, null, graph.Now, graph.Now);
+        var nextId = Guid.NewGuid();
+        await using (var unit = await SqliteUnitOfWork.BeginAsync(graph.Factory))
+        {
+            await unit.Jobs.AddOperationsAsync([second]);
+            await unit.Jobs.AddShareOperationsAsync([
+                new(nextId, second.Id, graph.ResourceId, graph.BatchId, graph.AccountId, 1, "WaitingShare",
+                    new RemoteItemIdentitySet([new("remote-c", "C")]).Fingerprint, graph.SettingsFingerprint,
+                    1, null, null, "Unknown", 0, null, null, null, null, null, graph.Now, graph.Now)],
+                [new(nextId, 0, "remote-c", "C")]);
+            await unit.CommitAsync();
+        }
+
+        Assert.Null(await store.TryReserveNextAsync(graph.Now, TimeSpan.FromMinutes(2)));
+        var due = await store.TryGetDueResultPendingAsync(graph.BatchId, graph.Now, []);
+        Assert.Equal(graph.ShareOperationId, due?.Id);
+        var reconciler = new ShareOperationReconciliationService(adapter, sessions, store, new NoDelay(),
+            timeProvider: clock);
+        await reconciler.ReconcileAsync(graph.ShareOperationId);
+        Assert.Equal("Failed:Unknown:ResultUnconfirmed", await ScalarAsync<string>(graph.Factory,
+            "SELECT Status||':'||SubmissionAcceptance||':'||LastErrorCode FROM ShareOperations WHERE Id=$id;",
+            graph.ShareOperationId));
+        Assert.Null(await store.TryGetDueResultPendingAsync(graph.BatchId, graph.Now.AddHours(1), []));
+        Assert.False(await store.TryQueueFailedShareAsync(graph.ShareOperationId, 1, graph.Now, graph.Now));
+        var message = await ScalarAsync<string>(graph.Factory,
+            "SELECT LastErrorMessage FROM ShareOperations WHERE Id=$id;", graph.ShareOperationId);
+        Assert.Contains("勿重复提交", message);
+        if (!restart) Assert.Contains("网络或服务异常", message);
+        Assert.Equal(restart ? 0 : 1, adapter.CreateCalls);
+        Assert.Equal(0, adapter.ListCallsAfterSubmission);
+        Assert.Equal(nextId, (await store.TryReserveNextAsync(graph.Now, TimeSpan.FromMinutes(2)))?.Id);
+    }
+
     [Fact]
     public async Task ExplicitRejectionReconciliationUsesExactSnapshotAndPreservesSubmissionEvidence()
     {
@@ -2068,13 +2123,18 @@ public sealed class ShareSchedulingStoreTests : IDisposable
 
     private sealed class RestartReconciliationAdapter(IReadOnlyList<BaiduShareRecord> shares) : IBaiduShareAdapter
     {
+        public bool SupportsShareResultLookup { get; init; } = true;
         public int CreateCalls { get; private set; }
+        public int ListCallsAfterSubmission { get; private set; }
 
         public Task<BaiduAdapterResult<BaiduSharePage>> ListSharesAsync(
             AccountSession session,
             string? cursor,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(BaiduAdapterResult<BaiduSharePage>.Success(new(shares, null)));
+            CancellationToken cancellationToken)
+        {
+            if (CreateCalls > 0) ListCallsAfterSubmission++;
+            return Task.FromResult(BaiduAdapterResult<BaiduSharePage>.Success(new(shares, null)));
+        }
 
         public Task<BaiduAdapterResult<ShareCreationReceipt>> CreatePermanentShareAsync(
             AccountSession session,
@@ -2082,6 +2142,9 @@ public sealed class ShareSchedulingStoreTests : IDisposable
             CancellationToken cancellationToken)
         {
             CreateCalls++;
+            if (!SupportsShareResultLookup)
+                return Task.FromResult(BaiduAdapterResult<ShareCreationReceipt>.Failure(
+                    BaiduErrorKind.TransientService, null, submissionAcceptance: SubmissionAcceptance.Unknown));
             throw new InvalidOperationException("Reconciliation must not create a share.");
         }
     }
@@ -2219,6 +2282,13 @@ public sealed class ShareSchedulingStoreTests : IDisposable
             return changed;
         }
 
+        public Task<bool> TryFinishUnconfirmedAsync(
+            Guid operationId, int generation, long leaseGeneration,
+            ShareReconciliationFailureSnapshot expected, DateTimeOffset updatedAt,
+            CancellationToken cancellationToken = default) =>
+            inner.TryFinishUnconfirmedAsync(
+                operationId, generation, leaseGeneration, expected, updatedAt, cancellationToken);
+
         public Task<bool> TryFailDefinitelyNotAcceptedAsync(
             Guid operationId, int generation, long leaseGeneration,
             ShareReconciliationFailureSnapshot expected, DateTimeOffset updatedAt,
@@ -2279,6 +2349,13 @@ public sealed class ShareSchedulingStoreTests : IDisposable
                 nextReconcileAt, updatedAt, cancellationToken);
         }
 
+        public Task<bool> TryFinishUnconfirmedAsync(
+            Guid operationId, int generation, long leaseGeneration,
+            ShareReconciliationFailureSnapshot expected, DateTimeOffset updatedAt,
+            CancellationToken cancellationToken = default) =>
+            inner.TryFinishUnconfirmedAsync(
+                operationId, generation, leaseGeneration, expected, updatedAt, cancellationToken);
+
         public Task<bool> TryFailDefinitelyNotAcceptedAsync(
             Guid operationId, int generation, long leaseGeneration,
             ShareReconciliationFailureSnapshot expected, DateTimeOffset updatedAt,
@@ -2327,6 +2404,13 @@ public sealed class ShareSchedulingStoreTests : IDisposable
                 operationId, generation, leaseGeneration, expected, issue, observedSessionCapturedAtUtc,
                 nextReconcileAt, updatedAt, cancellationToken);
         }
+
+        public Task<bool> TryFinishUnconfirmedAsync(
+            Guid operationId, int generation, long leaseGeneration,
+            ShareReconciliationFailureSnapshot expected, DateTimeOffset updatedAt,
+            CancellationToken cancellationToken = default) =>
+            inner.TryFinishUnconfirmedAsync(
+                operationId, generation, leaseGeneration, expected, updatedAt, cancellationToken);
 
         public Task<bool> TryFailDefinitelyNotAcceptedAsync(
             Guid operationId, int generation, long leaseGeneration,

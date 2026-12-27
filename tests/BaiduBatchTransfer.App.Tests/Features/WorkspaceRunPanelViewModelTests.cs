@@ -751,7 +751,8 @@ public sealed class WorkspaceRunPanelViewModelTests
         // 只剩收尾，批次照常运行，进度继续自动刷新。
         Assert.Equal("Active", vm.SelectedBatch!.BatchStatus);
         Assert.Contains("还有 2 条已经提交", vm.StatusMessage);
-        Assert.Contains("2 分钟", vm.StatusMessage);
+        Assert.Contains("分享结果未确认", vm.StatusMessage);
+        Assert.DoesNotContain("按未创建处理", vm.StatusMessage);
         Assert.Empty(terminals);
 
         delay.Release();

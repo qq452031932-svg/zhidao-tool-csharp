@@ -84,6 +84,8 @@ public sealed record OperationPageItem(
               Enum.IsDefined(shareStatus)
                 ? ShareOperationStatusChineseMapper.Map(shareStatus)
                 : "状态未知";
+        if (record.ShareStatus == "Failed" && record.ShareLastErrorCode == "ResultUnconfirmed")
+            shareStatusText = "分享结果未确认";
         var shareActionGate = record.HasCompleteShareEvidence && record.IsBatchShareActionAllowed &&
             record.IsAccountActive && record.ShareEnabled && record.ShareCanRestartSafely;
         return new(

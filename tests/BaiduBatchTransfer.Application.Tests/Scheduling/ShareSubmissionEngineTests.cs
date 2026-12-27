@@ -142,7 +142,7 @@ public sealed class ShareSubmissionEngineTests
             request, ports, RetryPolicy.Default, new ImmediateDelay(), CancellationToken.None);
 
         Assert.Equal(ShareSubmissionDisposition.ResultPending, result.Disposition);
-        Assert.Equal(["prepare", "boundary", "submit", "pending"], events);
+        Assert.Equal(["prepare", "boundary", "submit", "pending-UnknownResponse"], events);
     }
 
     private static RemoteItemIdentitySet One(string id) =>
@@ -170,7 +170,7 @@ public sealed class ShareSubmissionEngineTests
         (retry, _) => { events.Add($"begin-{retry}"); return Task.FromResult(true); },
         _ => { events.Add("submit"); return Task.FromResult(submit()); },
         (attempt, _) => { events.Add($"dnn-{attempt}"); return Task.FromResult(true); },
-        _ => { events.Add("pending"); return Task.FromResult(true); });
+        (cause, _) => { events.Add($"pending-{cause}"); return Task.FromResult(true); });
     private static AccountSession Session() => new(
         Guid.NewGuid(), "user", [new SessionCookie("BDUSS", "secret", ".baidu.com", "/", null, true, true)],
         DateTimeOffset.UtcNow);

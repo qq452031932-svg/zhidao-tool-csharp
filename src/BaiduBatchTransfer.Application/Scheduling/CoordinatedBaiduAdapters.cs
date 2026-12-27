@@ -406,6 +406,7 @@ public sealed class CoordinatedOperationBoundBaiduNetdiskAdapter(
 public class CoordinatedBaiduShareAdapter : IBaiduShareAdapter
 {
     private readonly IBaiduShareAdapter inner;
+    public bool SupportsShareResultLookup => inner.SupportsShareResultLookup;
     private readonly BaiduAdapterConcurrencyGate gate;
     private readonly IAdapterWriteAuthorizationGate? writeGate;
     private readonly AdapterCapabilityVersion? capability;

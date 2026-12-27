@@ -222,12 +222,12 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
                 (completedAttempts, token) => store.TryRecordDefinitelyNotAcceptedRetryAsync(
                     operation.Id, operation.Generation, operation.LeaseGeneration,
                     checked(operation.AttemptCount + completedAttempts), timeProvider.GetUtcNow(), token),
-                token =>
+                (cause, token) =>
                 {
                     var now = timeProvider.GetUtcNow();
                     return store.TryMarkResultPendingAsync(
                         operation.Id, operation.Generation, operation.LeaseGeneration,
-                        now + ReconciliationDelay, now, token);
+                        NextReconcileAt(now), now, cause, token);
                 }),
             retryPolicy,
             delay,
@@ -365,6 +365,10 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
         return new(Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(),count,matches);
     }
 
+    // Keep the durable handoff for crash recovery, but never sleep on an unavailable lookup.
+    private DateTimeOffset NextReconcileAt(DateTimeOffset now) =>
+        adapter is { SupportsShareResultLookup: false } ? now : now + ReconciliationDelay;
+
     private async Task<ShareExecutionResult> MarkPendingAsync(
         ShareOperationRecord operation,
         CancellationToken cancellationToken)
@@ -372,7 +376,7 @@ public sealed class ShareOperationExecutor : IShareOperationExecutor
         var now = timeProvider.GetUtcNow();
         var changed = await store.TryMarkResultPendingAsync(
             operation.Id, operation.Generation, operation.LeaseGeneration,
-            now + ReconciliationDelay, now, cancellationToken).ConfigureAwait(false);
+            NextReconcileAt(now), now, BaiduErrorKind.UnknownResponse, cancellationToken).ConfigureAwait(false);
         return changed ? new(ShareExecutionDisposition.ResultPending, "分享结果待确认") : Stale();
     }
 

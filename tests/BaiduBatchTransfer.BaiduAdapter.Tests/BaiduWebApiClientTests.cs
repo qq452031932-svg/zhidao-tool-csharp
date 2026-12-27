@@ -280,7 +280,7 @@ public sealed class BaiduWebApiClientTests
     }
 
     [Fact]
-    public async Task ShareTransportFailure_IsRetryableByTheExistingQueueAndNeverMarkedPending()
+    public async Task ShareTransportFailureAfterPost_PreservesUnknownAcceptance()
     {
         var handler = new ShareFailureHandler();
         var client = new BaiduWebApiClient(handler, TimeProvider.System);
@@ -291,7 +291,24 @@ public sealed class BaiduWebApiClientTests
 
         Assert.False(result.IsSuccess);
         Assert.Equal(BaiduErrorKind.TransientService, result.ErrorKind);
-        Assert.Equal(SubmissionAcceptance.DefinitelyNotAccepted, result.SubmissionAcceptance);
+        Assert.Equal(SubmissionAcceptance.Unknown, result.SubmissionAcceptance);
+    }
+
+    [Theory]
+    [InlineData("{\"errno\":0}", SubmissionAcceptance.Unknown)]
+    [InlineData("{}", SubmissionAcceptance.Unknown)]
+    [InlineData("{\"errno\":-8}", SubmissionAcceptance.DefinitelyNotAccepted)]
+    [InlineData("{\"errno\":-6}", SubmissionAcceptance.DefinitelyNotAccepted)]
+    public async Task ShareAcceptanceRequiresEvidenceAfterPost(string body, SubmissionAcceptance acceptance)
+    {
+        var handler = new ScriptedHandler(
+            Json("{\"errno\":0,\"result\":{\"bdstoken\":\"token-1\"}}"), Json(body));
+        var adapter = new LiveBaiduShareAdapter(new BaiduWebApiClient(handler, TimeProvider.System));
+        Assert.False(adapter.SupportsShareResultLookup);
+        var request = new PermanentShareRequest(new RemoteItemIdentitySet([new("9001", "test")]));
+        var result = await adapter.CreatePermanentShareAsync(Session(), request, CancellationToken.None);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(acceptance, result.SubmissionAcceptance);
     }
 
     [Fact]

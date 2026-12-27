@@ -41,7 +41,7 @@ public sealed record ShareSubmissionPorts(
     Func<int, CancellationToken, Task<bool>> BeginRetryAsync,
     Func<CancellationToken, Task<BaiduAdapterResult<ShareCreationReceipt>>> SubmitAsync,
     Func<int, CancellationToken, Task<bool>> RecordDefinitelyNotAcceptedAsync,
-    Func<CancellationToken, Task<bool>> PersistResultPendingAsync);
+    Func<BaiduErrorKind?, CancellationToken, Task<bool>> PersistResultPendingAsync);
 
 public sealed class ShareSubmissionEngine
 {
@@ -93,12 +93,12 @@ public sealed class ShareSubmissionEngine
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await ports.PersistResultPendingAsync(CancellationToken.None).ConfigureAwait(false);
+                await ports.PersistResultPendingAsync(null, CancellationToken.None).ConfigureAwait(false);
                 throw;
             }
             catch
             {
-                var persisted = await ports.PersistResultPendingAsync(CancellationToken.None).ConfigureAwait(false);
+                var persisted = await ports.PersistResultPendingAsync(null, CancellationToken.None).ConfigureAwait(false);
                 return new(persisted ? ShareSubmissionDisposition.ResultPending : ShareSubmissionDisposition.Stale,
                     CompletedRetries: completedRetries);
             }
@@ -108,13 +108,14 @@ public sealed class ShareSubmissionEngine
                 if (IsExactAcceptedReceipt(request, submitted.Value!))
                     return new(ShareSubmissionDisposition.Accepted, submitted.Value,
                         CompletedRetries: completedRetries);
-                var persisted = await ports.PersistResultPendingAsync(cancellationToken).ConfigureAwait(false);
+                var persisted = await ports.PersistResultPendingAsync(
+                    BaiduErrorKind.UnknownResponse, cancellationToken).ConfigureAwait(false);
                 return new(persisted ? ShareSubmissionDisposition.ResultPending : ShareSubmissionDisposition.Stale,
                     CompletedRetries: completedRetries);
             }
             if (submitted.SubmissionAcceptance != SubmissionAcceptance.DefinitelyNotAccepted)
             {
-                var persisted = await ports.PersistResultPendingAsync(cancellationToken).ConfigureAwait(false);
+                var persisted = await ports.PersistResultPendingAsync(submitted.ErrorKind, cancellationToken).ConfigureAwait(false);
                 return new(persisted ? ShareSubmissionDisposition.ResultPending : ShareSubmissionDisposition.Stale,
                     ErrorKind: submitted.ErrorKind, SafeMessage: submitted.SafeMessage,
                     CompletedRetries: completedRetries);

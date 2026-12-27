@@ -631,7 +631,7 @@ public sealed partial class ShareOperationExecutorTests
         public Task<bool> TryBeginSubmissionAttemptAsync(Guid operationId, int generation, long leaseGeneration, int expectedAttemptCount, DateTimeOffset updatedAt, CancellationToken cancellationToken = default) =>
             Task.FromResult(BeginSubmissionAttemptAllowed);
 
-        public Task<bool> TryMarkResultPendingAsync(Guid operationId, int generation, long leaseGeneration, DateTimeOffset nextReconcileAt, DateTimeOffset updatedAt, CancellationToken cancellationToken = default)
+        public Task<bool> TryMarkResultPendingAsync(Guid operationId, int generation, long leaseGeneration, DateTimeOffset nextReconcileAt, DateTimeOffset updatedAt, BaiduErrorKind? cause, CancellationToken cancellationToken = default)
         {
             ResultPending = true;
             Status = "ResultPending";

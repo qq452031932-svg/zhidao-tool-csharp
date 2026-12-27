@@ -804,19 +804,25 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
 
     public Task<bool> TryMarkResultPendingAsync(
         Guid shareOperationId, int expectedGeneration, long expectedLeaseGeneration, DateTimeOffset nextReconcileAt, DateTimeOffset updatedAt,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        TryMarkResultPendingAsync(shareOperationId, expectedGeneration, expectedLeaseGeneration,
+            nextReconcileAt, updatedAt, null, cancellationToken);
+
+    public Task<bool> TryMarkResultPendingAsync(
+        Guid shareOperationId, int expectedGeneration, long expectedLeaseGeneration, DateTimeOffset nextReconcileAt,
+        DateTimeOffset updatedAt, BaiduErrorKind? cause, CancellationToken cancellationToken)
     {
         if (nextReconcileAt < updatedAt) throw new ArgumentOutOfRangeException(nameof(nextReconcileAt));
         return TryTransitionAsync("""
             UPDATE ShareOperations SET Status='ResultPending',SubmissionAcceptance='Unknown',LeaseExpiresAt=NULL,
-              NextReconcileAt=$reconcile,UpdatedAt=$updated
+              NextReconcileAt=$reconcile,LastErrorCode=$cause,UpdatedAt=$updated
             WHERE Id=$id AND Status='Submitting' AND Generation=$generation AND LeaseGeneration=$leaseGeneration
               AND RequestDescriptorJson IS NOT NULL AND SubmitStartedAt IS NOT NULL
               AND EXISTS(SELECT 1 FROM BatchShareSettings settings
                 WHERE settings.BatchJobId=ShareOperations.BatchJobId
                   AND settings.SettingsFingerprint=ShareOperations.SettingsFingerprint);
             """, shareOperationId, expectedGeneration, expectedLeaseGeneration, updatedAt,
-            [("$reconcile", Time(nextReconcileAt))], cancellationToken);
+            [("$reconcile", Time(nextReconcileAt)), ("$cause", cause?.ToString())], cancellationToken);
     }
 
     public Task<bool> TryStartNextGenerationAsync(
@@ -1677,13 +1683,26 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
         return changed;
     }
 
-    public async Task<bool> TryFailDefinitelyNotAcceptedAsync(
+    public Task<bool> TryFinishUnconfirmedAsync(
+        Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected,
+        DateTimeOffset updatedAt, CancellationToken cancellationToken = default) =>
+        TryFinishPendingAsync(operationId, generation, leaseGeneration, expected, updatedAt,
+            confirmedRejection: false, cancellationToken);
+
+    public Task<bool> TryFailDefinitelyNotAcceptedAsync(
+        Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected,
+        DateTimeOffset updatedAt, CancellationToken cancellationToken = default) =>
+        TryFinishPendingAsync(operationId, generation, leaseGeneration, expected, updatedAt,
+            confirmedRejection: true, cancellationToken);
+
+    private async Task<bool> TryFinishPendingAsync(
         Guid operationId,
         int generation,
         long leaseGeneration,
         ShareReconciliationFailureSnapshot expected,
         DateTimeOffset updatedAt,
-        CancellationToken cancellationToken = default)
+        bool confirmedRejection,
+        CancellationToken cancellationToken)
     {
         if (operationId == Guid.Empty || expected.BatchJobId == Guid.Empty ||
             expected.ResourceItemId == Guid.Empty || expected.AccountId == Guid.Empty)
@@ -1698,9 +1717,14 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
         try
         {
             await using var command = Command(connection, transaction, """
-                UPDATE ShareOperations SET Status='Failed',SubmissionAcceptance='DefinitelyNotAccepted',
-                  LeaseExpiresAt=NULL,NextReconcileAt=NULL,LastErrorCode='OfficialRejection',
-                  LastErrorMessage='分享未被接受，可安全重试',UpdatedAt=$updated
+                UPDATE ShareOperations SET Status='Failed',SubmissionAcceptance=$acceptance,
+                  LeaseExpiresAt=NULL,NextReconcileAt=NULL,LastErrorCode=$error,
+                  LastErrorMessage=CASE
+                    WHEN $acceptance='DefinitelyNotAccepted' THEN '分享未被接受，可安全重试'
+                    WHEN LastErrorCode='TransientService' THEN '提交分享后遇到网络或服务异常。' || $message
+                    WHEN LastErrorCode='UnknownResponse' THEN '未收到有效的分享回执。' || $message
+                    WHEN LastErrorCode='StartupUnknownAcceptance' THEN '上次提交分享时程序中断。' || $message
+                    ELSE $message END,UpdatedAt=$updated
                 WHERE Id=$id AND Status='ResultPending' AND BatchJobId=$batch AND ResourceItemId=$resource
                   AND AccountId=$account AND OutputOrdinal=$output AND Generation=$generation
                   AND LeaseGeneration=$leaseGeneration AND ExactItemSetFingerprint=$items
@@ -1713,6 +1737,9 @@ public sealed class SqliteShareSchedulingStore : IShareSchedulingStore, IShareEx
                       AND settings.SettingsFingerprint=ShareOperations.SettingsFingerprint);
                 """);
             Add(command, "$updated", Time(updatedAt)); Add(command, "$id", Id(operationId));
+            Add(command, "$acceptance", confirmedRejection ? "DefinitelyNotAccepted" : "Unknown");
+            Add(command, "$error", confirmedRejection ? "OfficialRejection" : "ResultUnconfirmed");
+            Add(command, "$message", "已跳过此条，可能已创建分享，请先到网盘「我的分享」核对，勿重复提交。");
             Add(command, "$batch", Id(expected.BatchJobId)); Add(command, "$resource", Id(expected.ResourceItemId));
             Add(command, "$account", Id(expected.AccountId)); Add(command, "$output", expected.OutputOrdinal);
             Add(command, "$generation", generation); Add(command, "$leaseGeneration", leaseGeneration);

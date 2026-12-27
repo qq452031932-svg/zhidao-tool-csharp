@@ -172,7 +172,7 @@ public sealed class ReplacementWorkbookExportService(
                     success && outcome.SharedAt is { } sharedAt
                         ? sharedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
                         : string.Empty,
-                    success ? "成功" : "失败",
+                    success ? "成功" : IsUnconfirmedShare(outcome) ? "分享结果未确认" : "失败",
                 ]);
             }
             if (page.NextCandidateSequence is not { } next) yield break;
@@ -232,7 +232,11 @@ public sealed class ReplacementWorkbookExportService(
                         if (columns[i].Header.Contains("提取码", StringComparison.OrdinalIgnoreCase)) cells[i] = outcome.ExtractionCode ?? string.Empty;
                     }
                 }
-                cells.Add(success ? "成功" : "失败"); cells.Add(success ? outcome.ShareUrl ?? string.Empty : resource.OriginalShareUrl); cells.Add(success ? outcome.ExtractionCode ?? string.Empty : string.Empty); cells.Add(success ? string.Empty : outcome.StableErrorCode ?? outcome.TransferStatus);
+                cells.Add(success ? "成功" : IsUnconfirmedShare(outcome) ? "分享结果未确认" : "失败");
+                cells.Add(success ? outcome.ShareUrl ?? string.Empty : resource.OriginalShareUrl);
+                cells.Add(success ? outcome.ExtractionCode ?? string.Empty : string.Empty);
+                cells.Add(success ? string.Empty : IsUnconfirmedShare(outcome)
+                    ? "请到网盘「我的分享」核对，勿重复提交" : outcome.StableErrorCode ?? outcome.TransferStatus);
                 yield return new ReplacementWorkbookRow(resource.CandidateSequence, cells);
             }
             if (page.NextCandidateSequence is not { } next) yield break;
@@ -430,6 +434,9 @@ public sealed class ReplacementWorkbookExportService(
         return new(resource.CandidateSequence, cells);
     }
 
+    private static bool IsUnconfirmedShare(BatchResultAccountProjection outcome) =>
+        outcome is { TransferStatus: "Succeeded", ShareStatus: ShareOperationStatus.Failed, StableErrorCode: "ResultUnconfirmed" };
+
     private static (string StableStatus, bool ExposesShareResult) ProjectOutcome(
         BatchResultAccountProjection? outcome)
     {
@@ -446,6 +453,7 @@ public sealed class ReplacementWorkbookExportService(
             {
                 ShareOperationStatus.Succeeded => ("分享成功", true),
                 ShareOperationStatus.ReusedExisting => ("复用已有分享", true),
+                ShareOperationStatus.Failed when IsUnconfirmedShare(outcome) => ("分享结果未确认", false),
                 { } status => (StableShareStatus(status), false),
                 null => (string.Empty, false),
             },

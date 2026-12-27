@@ -505,7 +505,7 @@ public sealed class WorkspaceRunPanelViewModel : ObservableObject, IDisposable
             case EndBatchDisposition.Stopping:
                 StatusMessage = $"未开始的 {result.CancelledCount:N0} 条记录已取消，不会再开始新的转存；" +
                     $"还有 {result.InFlightCount:N0} 条已经提交、正在收尾或等待核对结果，不能中途打断，完成后这一批自动停止。" +
-                    "分享结果核对不到的，约 2 分钟后按未创建处理；账号登录失效等原因一直收不了尾时，可以点「放弃收尾」。";
+                    "若提示分享结果未确认，请到网盘「我的分享」核对。一直无法收尾时可点「放弃收尾」。";
                 // 批次照常运行（只剩收尾），让自动刷新继续显示进度。
                 if (SelectedBatch?.BatchJobId == batchJobId) UpdateSelectedBatchStatus("Active");
                 if (Results.BatchJobId == batchJobId) await Results.RefreshAsync(cancellationToken).ConfigureAwait(true);

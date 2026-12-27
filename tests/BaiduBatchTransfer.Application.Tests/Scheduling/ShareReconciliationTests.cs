@@ -436,6 +436,11 @@ public sealed partial class ShareReconciliationTests
             return Task.FromResult(true);
         }
 
+        public Task<bool> TryFinishUnconfirmedAsync(
+            Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected,
+            DateTimeOffset updatedAt, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("This adapter supports share confirmation.");
+
         public Task<bool> TryFailDefinitelyNotAcceptedAsync(Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected, DateTimeOffset updatedAt, CancellationToken cancellationToken = default)
         {
             FailedDefinitelyNotAccepted = true;
@@ -562,6 +567,11 @@ public sealed partial class ShareReconciliationTests
             DateTimeOffset nextReconcileAt,
             DateTimeOffset updatedAt,
             CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public Task<bool> TryFinishUnconfirmedAsync(
+            Guid operationId, int generation, long leaseGeneration, ShareReconciliationFailureSnapshot expected,
+            DateTimeOffset updatedAt, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("This adapter supports share confirmation.");
 
         public Task<bool> TryFailDefinitelyNotAcceptedAsync(
             Guid operationId,

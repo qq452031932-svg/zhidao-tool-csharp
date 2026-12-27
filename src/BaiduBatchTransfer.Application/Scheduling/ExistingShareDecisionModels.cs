@@ -138,7 +138,7 @@ public interface IShareExecutionStore
     Task<bool> TryRecordAdapterRequestAsync(Guid operationId, int generation, long leaseGeneration, string requestId, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
     Task<bool> TryRecordDefinitelyNotAcceptedRetryAsync(Guid operationId, int generation, long leaseGeneration, int expectedAttemptCount, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
     Task<bool> TryBeginSubmissionAttemptAsync(Guid operationId, int generation, long leaseGeneration, int expectedAttemptCount, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
-    Task<bool> TryMarkResultPendingAsync(Guid operationId, int generation, long leaseGeneration, DateTimeOffset nextReconcileAt, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
+    Task<bool> TryMarkResultPendingAsync(Guid operationId, int generation, long leaseGeneration, DateTimeOffset nextReconcileAt, DateTimeOffset updatedAt, BaiduErrorKind? cause, CancellationToken cancellationToken = default);
     Task<bool> TryPauseAsync(Guid operationId, int generation, long leaseGeneration, SharePauseReason reason, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
     Task<bool> TryFailAsync(Guid operationId, int generation, long leaseGeneration, string errorCode, string safeMessage, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);
     Task<bool> AcceptResultAsync(Guid operationId, ShareOperationStatus expectedStatus, long leaseGeneration, BaiduShareResultRecord result, DateTimeOffset updatedAt, CancellationToken cancellationToken = default);

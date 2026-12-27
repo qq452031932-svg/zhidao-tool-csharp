@@ -126,7 +126,7 @@ public sealed class StandaloneShareOperationExecutor(
                     operation = await LoadCurrentAsync(lease, token).ConfigureAwait(false);
                     return operation is not null;
                 },
-                token => store.TryMarkResultPendingAsync(
+                (_, token) => store.TryMarkResultPendingAsync(
                     operation.Id, operation.BatchId, operation.AccountId, operation.Generation,
                     lease.LeaseGeneration, lease.LeaseOwnerId, operation.Revision,
                     timeProvider.GetUtcNow(), token)),

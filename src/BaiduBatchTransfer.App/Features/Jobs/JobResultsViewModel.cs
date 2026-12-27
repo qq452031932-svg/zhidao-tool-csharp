@@ -739,7 +739,8 @@ public sealed class JobResultsViewModel : ObservableObject
             !string.Equals(row.TransferStatus, "Cancelled", StringComparison.Ordinal);
         var (kind, detail, statusText, code) = transferFailed
             ? ("转存失败", row.TransferDetailMessage, row.TransferStatusText, row.TransferErrorCode)
-            : ("分享失败", row.ShareDetailMessage, row.ShareStatusText, row.ShareErrorCode);
+            : (row.ShareErrorCode == "ResultUnconfirmed" ? "分享结果未确认" : "分享失败",
+                row.ShareDetailMessage, row.ShareStatusText, row.ShareErrorCode);
         var reason = (SafeDetail(detail) ?? SafeStatus(statusText)).TrimEnd('。', '.', '；', ';', ' ');
         if (reason.Length > 120) reason = reason[..120] + "…";
         var codeText = string.IsNullOrWhiteSpace(code) || reason.Contains(code, StringComparison.OrdinalIgnoreCase)
